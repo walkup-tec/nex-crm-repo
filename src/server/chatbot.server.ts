@@ -5838,6 +5838,16 @@ export async function saveChatbotFlow(
   return { id: cell(inserted.data, "id"), active: inserted.data["active"] === true, launch: graph.launch, connectionIds: graph.connectionIds };
 }
 
+export async function deleteChatbotFlow(userId: string, flowId: string) {
+  const id = flowId.trim();
+  if (!id) fail("Selecione o fluxo para excluir.");
+  const { organizationId } = await membership(userId, "settings");
+  const removed = await table("chatbot_flows").delete().eq("id", id).eq("organization_id", organizationId).select("id");
+  if (removed.error) fail(schemaMessage(removed.error.message));
+  if (!removed.data?.length) fail("Esse fluxo não pertence à sua empresa.");
+  return { id };
+}
+
 export async function validateChatbotFlow(userId: string, input: { name: string; nodes: unknown; edges: unknown }) {
   await membership(userId, "settings");
   const name = catalogName(input.name, 80);

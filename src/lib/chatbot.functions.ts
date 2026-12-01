@@ -718,6 +718,14 @@ const flowDraft = (data: { name?: string; nodes?: unknown; edges?: unknown; mess
   messages: Array.isArray(data.messages) ? data.messages.filter((item) => typeof item === "string").slice(0, 12) : [],
 });
 
+export const deleteChatbotFlowFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: { id?: string }) => ({ id: typeof data.id === "string" ? data.id.trim() : "" }))
+  .handler(async ({ context, data }) => {
+    const { deleteChatbotFlow } = await import("@/server/chatbot.server");
+    return guard(() => deleteChatbotFlow(context.userId, data.id));
+  });
+
 export const validateChatbotFlowFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: { name?: string; nodes?: unknown; edges?: unknown }) => flowDraft(data))

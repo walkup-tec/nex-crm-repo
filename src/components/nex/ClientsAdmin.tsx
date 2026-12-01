@@ -367,7 +367,7 @@ export function ClientsAdmin() {
         }}
         onFinance={() => {
           if (!selected) return;
-          void navigate({ to: "/master/financeiro/$orgId", params: { orgId: selected.id } });
+          void navigate({ to: "/master/financeiro", search: { cliente: selected.id } });
         }}
       />
 

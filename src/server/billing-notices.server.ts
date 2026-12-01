@@ -53,7 +53,7 @@ export async function stopOpenBillingNotices(organizationId: string, dueDate: st
   if (error && !schemaGap(error.message)) throw new Error(error.message);
 }
 
-/** Reenvio manual Master: mesma mensagem `due` (vence hoje), independente do status da régua. */
+/** Reenvio manual Master: mensagem `due`, independente do status da régua. */
 export async function resendDueBillingWhatsappByInvoice(invoiceId: string) {
   const { data: invoice, error } = await supabaseAdmin
     .from("invoices")

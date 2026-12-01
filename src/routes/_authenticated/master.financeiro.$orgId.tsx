@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { AppShell } from "@/components/nex/AppShell";
@@ -8,6 +8,9 @@ import { listClientsFn } from "@/lib/clients.functions";
 import { syncFinanceFn } from "@/lib/finance.functions";
 
 export const Route = createFileRoute("/_authenticated/master/financeiro/$orgId")({
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: "/master/financeiro", search: { cliente: params.orgId } });
+  },
   head: () => ({
     meta: [
       { title: "Financeiro do cliente — NEX Ads" },

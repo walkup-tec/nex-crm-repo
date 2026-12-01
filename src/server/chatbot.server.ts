@@ -802,6 +802,7 @@ export async function createChatbotConnection(userId: string, name: string, phon
   if (inserted.error || !inserted.data) fail(schemaMessage(inserted.error?.message ?? ""));
   const connectionId = cell(inserted.data, "id");
   await reassignConversationsFromConnection(organizationId, null, connectionId);
+  await reconcileFlowChannels(organizationId);
   return { id: connectionId, qrCode: qr };
 }
 
@@ -1153,20 +1154,31 @@ async function ignoreMissingTable(query: Query) {
   fail(schemaMessage(result.error.message));
 }
 
-async function stripConnectionFromFlows(organizationId: string, connectionId: string) {
+/**
+ * Alinha os fluxos aos canais que existem agora.
+ * Canal excluído sai do fluxo. Se a empresa ficou com um único canal,
+ * o fluxo que só apontava para o canal removido passa a usar esse canal.
+ * Sem nenhum canal, o fluxo ativo é desligado.
+ */
+async function reconcileFlowChannels(organizationId: string) {
+  const channels = await rows(table("chatbot_connections").select("id").eq("organization_id", organizationId));
+  const known = channels.map((row) => cell(row, "id")).filter(Boolean);
+  const knownSet = new Set(known);
+  const sole = known.length === 1 ? known[0]! : "";
   const loaded = await rowsOrMissing(table("chatbot_flows").select("id, graph, active").eq("organization_id", organizationId));
   if (loaded.missing) return;
   for (const row of loaded.rows) {
     const raw = row["graph"] && typeof row["graph"] === "object" ? { ...(row["graph"] as Record<string, unknown>) } : {};
     const ids = flowConnectionIds(raw);
-    if (!ids.includes(connectionId)) continue;
-    const nextIds = ids.filter((id) => id !== connectionId);
-    const nextGraph = { ...raw, connectionIds: nextIds };
+    const valid = ids.filter((id) => knownSet.has(id));
+    let nextIds = valid;
+    if (!nextIds.length && sole && ids.length > 0) nextIds = [sole];
+    const same = nextIds.length === ids.length && nextIds.every((id, index) => id === ids[index]);
+    if (same) continue;
     const patch: Record<string, unknown> = {
-      graph: nextGraph,
+      graph: { ...raw, connectionIds: nextIds },
       updated_at: new Date().toISOString(),
     };
-    // Ativo sem canal fica mudo; desativa para forçar reatribuição no editor.
     if (!nextIds.length && row["active"] === true) patch.active = false;
     await done(table("chatbot_flows").update(patch).eq("id", cell(row, "id")).eq("organization_id", organizationId));
   }
@@ -1180,7 +1192,6 @@ export async function deleteChatbotConnection(userId: string, connectionId: stri
   // Deixa órfãs (não move para outro canal). Ao reconectar, o create readota essas conversas.
   await reassignConversationsFromConnection(organizationId, connectionId, null);
   await releaseTeamsFromChannel(organizationId, connectionId);
-  await stripConnectionFromFlows(organizationId, connectionId);
   // Limpa Evolution antes do delete no banco para não deixar número “fantasma” bloqueando reconectar.
   try {
     await removeEvolutionInstance(instanceName);
@@ -1189,6 +1200,7 @@ export async function deleteChatbotConnection(userId: string, connectionId: stri
     // Ainda remove o card; create/purgeClosedEvolutionNumber cobre órfão fechado.
   }
   await done(table("chatbot_connections").delete().eq("id", connectionId).eq("organization_id", organizationId));
+  await reconcileFlowChannels(organizationId);
 }
 
 async function evolutionDeleteAccepted(instanceName: string) {
@@ -5729,6 +5741,7 @@ async function resumeDueFlows(organizationId: string, exceptConversationId = "")
 
 export async function listChatbotFlows(userId: string) {
   const { organizationId } = await membership(userId, ["inbox", "settings"]);
+  await reconcileFlowChannels(organizationId);
   const loaded = await rows(
     table("chatbot_flows").select("id, name, active, graph, updated_at").eq("organization_id", organizationId).order("updated_at", { ascending: false }),
   );
@@ -5781,17 +5794,19 @@ export async function saveChatbotFlow(
 ) {
   const name = catalogName(input.name, 80);
   if (!name) fail("O bot precisa de um nome com 2 a 80 caracteres.");
-  const connectionIds = flowConnectionIds({ connectionIds: input.connectionIds ?? [] });
-  const graph = editorGraph({ nodes: input.nodes, edges: input.edges, launch: input.launch, connectionIds });
-  if (input.active === true) {
-    if (!connectionIds.length) fail("Selecione ao menos um canal para o bot.");
-    assertRunnableFlow(graph);
-  }
+  let connectionIds = flowConnectionIds({ connectionIds: input.connectionIds ?? [] });
   const { organizationId } = await membership(userId, "settings");
   if (connectionIds.length) {
     const channels = await rows(table("chatbot_connections").select("id").eq("organization_id", organizationId));
     const known = new Set(channels.map((row) => cell(row, "id")));
-    if (connectionIds.some((id) => !known.has(id))) fail("Selecione apenas canais desta empresa.");
+    // Canal excluído/recriado permanece no fluxo ("Canal removido") e bloqueava o save
+    // mesmo com o canal atual marcado. Descarta só o id que não existe mais.
+    connectionIds = connectionIds.filter((id) => known.has(id));
+  }
+  const graph = editorGraph({ nodes: input.nodes, edges: input.edges, launch: input.launch, connectionIds });
+  if (input.active === true) {
+    if (!connectionIds.length) fail("Selecione ao menos um canal para o bot.");
+    assertRunnableFlow(graph);
   }
   const id = input.id.trim();
   if (input.active === true && graph.launch !== "manual") {

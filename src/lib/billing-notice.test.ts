@@ -56,7 +56,8 @@ const before3 = onDay("before_3", "2026-10-18");
 assert.match(before3 ?? "", /daqui a três dias/);
 
 const due = onDay("due", "2026-10-18");
-assert.match(due ?? "", /vence hoje/);
+assert.match(due ?? "", /Informamos sobre a sua mensalidade/);
+assert.equal((due ?? "").includes("vence hoje"), false);
 // Reenvio manual Master reutiliza o template `due`.
 assert.match(due ?? "", /Pedimos que realize o pagamento dentro/);
 

@@ -10,7 +10,7 @@ import {
 } from "@/lib/client-access";
 import { assertCoraAmounts, chargeCents, contractDueDates, coraDelinquencyFine, coraPaymentTerms, noticeSchedule, promotionsOverlap } from "@/lib/billing-plan";
 import { excludedFromMasterDashboard, keepsAccessWithoutPayment } from "@/lib/finance-access";
-import { masterDashboardFrom, type DashboardClient, type MasterDashboard } from "@/lib/master-dashboard";
+import { masterDashboardFrom, ufByOrganizationId, type DashboardClient, type MasterDashboard } from "@/lib/master-dashboard";
 import type { MetaPeriod } from "@/lib/meta-access";
 import { createCoraInvoice } from "@/server/cora.server";
 
@@ -302,23 +302,18 @@ async function loadOrganizations() {
 }
 
 async function loadClientStates() {
-  const result = await supabaseAdmin
-    .from("contracting_intakes")
-    .select("organization_id, state, created_at")
-    .order("created_at", { ascending: false });
-  if (result.error) {
-    if (/contracting_intakes|schema cache|does not exist/i.test(result.error.message)) {
+  const [intakes, organizations] = await Promise.all([
+    supabaseAdmin.from("contracting_intakes").select("cnpj, state, created_at").order("created_at", { ascending: false }),
+    supabaseAdmin.from("organizations").select("id, document"),
+  ]);
+  if (intakes.error) {
+    if (/contracting_intakes|schema cache|does not exist/i.test(intakes.error.message)) {
       return new Map<string, string>();
     }
-    fail(result.error.message);
+    fail(intakes.error.message);
   }
-  const states = new Map<string, string>();
-  for (const row of result.data ?? []) {
-    if (!row.organization_id || states.has(row.organization_id)) continue;
-    const state = String(row.state ?? "").trim().toUpperCase();
-    if (/^[A-Z]{2}$/.test(state)) states.set(row.organization_id, state);
-  }
-  return states;
+  if (organizations.error) fail(organizations.error.message);
+  return ufByOrganizationId(organizations.data ?? [], intakes.data ?? []);
 }
 
 type PromotionRow = {

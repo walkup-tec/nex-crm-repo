@@ -71,13 +71,14 @@ function browserStorage() {
   }
 }
 
-export function FinanceAdmin() {
+export function FinanceAdmin({ clientId = "" }: { clientId?: string }) {
   const cached = readDashboardSnapshot(browserStorage(), masterFinanceCacheKey, isMasterFinance);
   const [snapshot, setSnapshot] = useState<MasterFinance | null>(cached);
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
+  const [pinnedClientId, setPinnedClientId] = useState(clientId);
   const [period, setPeriod] = useState<MetaPeriod>({ mode: "total" });
   const [charge, setCharge] = useState<FinanceCharge | null>(null);
   const [pixCharge, setPixCharge] = useState<FinanceCharge | null>(null);
@@ -87,6 +88,17 @@ export function FinanceAdmin() {
   const [createManualOpen, setCreateManualOpen] = useState(false);
   const [resendingId, setResendingId] = useState("");
   const [resendNotice, setResendNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const pinnedName =
+    snapshot?.charges.find((item) => item.organizationId === pinnedClientId)?.clientName ?? "";
+
+  useEffect(() => {
+    setPinnedClientId(clientId);
+  }, [clientId]);
+
+  useEffect(() => {
+    if (!pinnedClientId || !pinnedName) return;
+    setQuery(pinnedName);
+  }, [pinnedClientId, pinnedName]);
 
   const resendWhatsapp = useCallback(async (item: FinanceCharge) => {
     setResendingId(item.id);
@@ -126,7 +138,8 @@ export function FinanceAdmin() {
   const listedStatus = (item: FinanceCharge) =>
     item.status === "pending" && item.dueDate.slice(0, 10) < today ? "overdue" : item.status;
   const inPeriod = (snapshot?.charges ?? []).filter((item) => chargeInPeriod(item.dueDate, bounds));
-  const charges = inPeriod
+  const scoped = pinnedClientId ? inPeriod.filter((item) => item.organizationId === pinnedClientId) : inPeriod;
+  const charges = scoped
     .filter((item) => {
       const status = listedStatus(item);
       if (filter === "pending") return status === "pending";
@@ -136,17 +149,21 @@ export function FinanceAdmin() {
     })
     .filter((item) => chargeMatchesClient(item, query))
     .sort((left, right) => left.dueDate.localeCompare(right.dueDate));
-  const receivableCents =
-    period.mode === "total"
+  const receivableCents = pinnedClientId
+    ? scoped.filter((item) => item.status === "pending" || item.status === "overdue").reduce((sum, item) => sum + item.totalCents, 0)
+    : period.mode === "total"
       ? snapshot?.receivableCents ?? 0
       : inPeriod
           .filter((item) => item.status === "pending" || item.status === "overdue")
           .reduce((sum, item) => sum + item.totalCents, 0);
-  const overdueCents = inPeriod
+  const overdueCents = (pinnedClientId ? scoped : inPeriod)
     .filter((item) => listedStatus(item) === "overdue")
     .reduce((sum, item) => sum + item.totalCents, 0);
-  const receivedCents =
-    period.mode === "total"
+  const receivedCents = pinnedClientId
+    ? scoped
+        .filter((item) => item.status === "paid" && (period.mode === "total" ? (item.paidAt ?? "").slice(0, 7) === today.slice(0, 7) : true))
+        .reduce((sum, item) => sum + item.totalCents, 0)
+    : period.mode === "total"
       ? snapshot?.receivedThisMonthCents ?? 0
       : inPeriod.filter((item) => item.status === "paid").reduce((sum, item) => sum + item.totalCents, 0);
 
@@ -187,14 +204,22 @@ export function FinanceAdmin() {
             <CardHeader className="space-y-4">
               <div>
                 <CardTitle>Cobranças</CardTitle>
-                <p className="mt-1 text-sm text-muted-foreground">Lista de contas a receber por cliente.</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {pinnedName ? `Cobranças de ${pinnedName}.` : "Lista de contas a receber por cliente."}
+                </p>
               </div>
               <div className="flex w-full flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
                 <div className="relative w-full lg:max-w-sm">
                   <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
                   <Input
                     value={query}
-                    onChange={(event) => setQuery(event.target.value)}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setQuery(next);
+                      if (pinnedClientId && next.trim().toLocaleLowerCase("pt-BR") !== pinnedName.toLocaleLowerCase("pt-BR")) {
+                        setPinnedClientId("");
+                      }
+                    }}
                     placeholder="Nome do cliente ou CNPJ"
                     aria-label="Pesquisar por nome ou CNPJ"
                     className="pl-9"
@@ -246,6 +271,8 @@ export function FinanceAdmin() {
                         <td colSpan={7} className="px-5 py-8 text-center text-muted-foreground">
                           {snapshot.charges.length === 0
                             ? "Nenhuma cobrança gravada."
+                            : pinnedClientId && scoped.length === 0
+                              ? "Nenhuma cobrança deste cliente."
                             : inPeriod.length === 0
                               ? "Nenhuma cobrança neste período."
                               : query.trim()

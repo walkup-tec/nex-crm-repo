@@ -44,8 +44,7 @@ Equipe Financeira
 Agência NEX`,
   due: `Olá, {{nome}}!
 
-Informamos que sua mensalidade da
-Agência NEX vence hoje.
+Informamos sobre a sua mensalidade.
 
 Valor: {{valor}}
 Vencimento: {{vencimento}}

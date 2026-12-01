@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
-import { masterDashboardFrom, normalizeUf, previousBounds, resolveDashboardPeriod, type DashboardClient } from "./master-dashboard";
+import { masterDashboardFrom, normalizeUf, previousBounds, resolveDashboardPeriod, ufByOrganizationId, type DashboardClient } from "./master-dashboard";
 
 assert.equal(normalizeUf("sp"), "SP");
+const byCnpj = ufByOrganizationId(
+  [
+    { id: "cliente", document: "67.141.813/0001-72" },
+    { id: "agencia", document: "00.000.000/0001-00" },
+  ],
+  [
+    { cnpj: "67141813000172", state: "rs" },
+    { cnpj: "67141813000172", state: "SP" },
+  ],
+);
+assert.equal(byCnpj.get("cliente"), "RS");
+assert.equal(byCnpj.has("agencia"), false);
 assert.equal(normalizeUf("São Paulo"), null);
 assert.deepEqual(previousBounds({ start: "2026-10-01", end: "2026-10-31" }), {
   start: "2026-09-01",

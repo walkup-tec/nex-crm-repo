@@ -122,6 +122,34 @@ export function normalizeUf(value: string | null | undefined) {
   return /^[A-Z]{2}$/.test(uf) ? uf : null;
 }
 
+function digits(value: string | null | undefined) {
+  return (value ?? "").replace(/\D/g, "");
+}
+
+/**
+ * A contratação grava a UF no CNPJ do cliente, mas o organization_id do intake
+ * é o da agência NEX. O painel associa a UF pelo documento.
+ * Intakes devem vir do mais recente para o mais antigo.
+ */
+export function ufByOrganizationId(
+  organizations: { id: string; document: string | null }[],
+  intakes: { cnpj: string | null; state: string | null }[],
+) {
+  const stateByCnpj = new Map<string, string>();
+  for (const intake of intakes) {
+    const cnpj = digits(intake.cnpj);
+    const state = normalizeUf(intake.state);
+    if (!cnpj || !state || stateByCnpj.has(cnpj)) continue;
+    stateByCnpj.set(cnpj, state);
+  }
+  const states = new Map<string, string>();
+  for (const organization of organizations) {
+    const state = stateByCnpj.get(digits(organization.document));
+    if (organization.id && state) states.set(organization.id, state);
+  }
+  return states;
+}
+
 export function dayOf(iso: string | null | undefined) {
   if (!iso) return null;
   const match = /^(\d{4}-\d{2}-\d{2})/.exec(iso.trim());

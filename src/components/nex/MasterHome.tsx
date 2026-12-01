@@ -188,7 +188,7 @@ export function MasterHome() {
 
   const openClient = (id: string) => {
     setKpiModal(null);
-    void navigate({ to: "/master/financeiro/$orgId", params: { orgId: id } });
+    void navigate({ to: "/master/financeiro", search: { cliente: id } });
   };
 
   const openKpiModal = (key: DashboardKpiKey) => setKpiModal(key);

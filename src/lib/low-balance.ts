@@ -15,6 +15,24 @@ export function shouldSendLowBalanceWhatsapp(low: boolean, alreadySent: boolean)
   return low && !alreadySent;
 }
 
+const followupHourMs = 60 * 60 * 1000;
+
+/** Próximo lembrete devido: 24 h e, depois, 48 h desde o primeiro alerta. Se os dois já venceram, envia só o de 48 h. */
+export function dueLowBalanceFollowup(input: {
+  low: boolean;
+  firstAlertAt: string | null | undefined;
+  followupHours: number | null | undefined;
+  now?: number;
+}): 24 | 48 | null {
+  if (!input.low || !lowBalanceAlreadyDelivered(input.firstAlertAt)) return null;
+  const elapsed = (input.now ?? Date.now()) - Date.parse(input.firstAlertAt ?? "");
+  if (!Number.isFinite(elapsed) || elapsed < 0) return null;
+  const sent = input.followupHours ?? 0;
+  if (elapsed >= 48 * followupHourMs && sent < 48) return 48;
+  if (elapsed >= 24 * followupHourMs && sent < 24) return 24;
+  return null;
+}
+
 const lowBalanceWhatsappReliableAfter = Date.parse("2026-10-09T00:00:00.000Z");
 
 export function lowBalanceAlertStamp(now = Date.now()) {
@@ -105,6 +123,13 @@ export const lowBalanceWhatsappTitle = "Saldo META baixo";
 export function lowBalanceWhatsappText(name: string) {
   const who = name.trim() || "cliente";
   return `Olá ${who} o saldo de anúncio da plataforma META (Facebook e Instagram) está baixo.\nPara adicionar saldo e manter seus anúncios em veiculação, adicione saldo através do link a baixo`;
+}
+
+export const lowBalanceFollowupWhatsappTitle = "Saldo META baixo";
+export const lowBalanceFollowupButtonLabel = "Créditos Meta";
+
+export function lowBalanceFollowupWhatsappText() {
+  return "Percebemos que, desde que o seu saldo ficou baixo, não foi adicionado saldo na META, caso já tenha feito a adição pela plataforma META, então acesse o link abaixo e informe o saldo atual no sistema NEX.";
 }
 
 export function isGhostButtonResponse(raw: unknown) {

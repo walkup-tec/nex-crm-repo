@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { normalizeBalanceLink } from "@/lib/balance-link";
 import {
+  dueLowBalanceFollowup,
   lowBalanceAlertStamp,
   lowBalanceAlreadyDelivered,
   lowBalanceLimitCents,
@@ -490,58 +491,138 @@ export async function getClientBalanceAlert(userId: string) {
   };
 }
 
+const lowBalanceOrgColumns =
+  "responsible_name, responsible_phone, finance_phone, legal_name, meta_low_balance_alerted_at, meta_low_balance_followup_hours";
+
 async function syncLowBalanceWhatsapp(organizationId: string, low: boolean) {
-  const org = await supabaseAdmin
-    .from("organizations")
-    .select(
-      "responsible_name, responsible_phone, finance_phone, legal_name, meta_low_balance_alerted_at",
-    )
-    .eq("id", organizationId)
-    .maybeSingle();
-  if (org.error) {
-    if (!/meta_low_balance_alerted_at/i.test(org.error.message)) {
-      console.error("meta_low_balance", org.error.code ?? "error");
-    }
-    return;
-  }
-  const alreadySent = lowBalanceAlreadyDelivered(org.data?.meta_low_balance_alerted_at);
+  const loaded = await loadLowBalanceOrg(organizationId);
+  if (!loaded) return;
+  const { org, followups } = loaded;
+  const alertedAt = org.meta_low_balance_alerted_at;
+  const alreadySent = lowBalanceAlreadyDelivered(alertedAt);
   if (!low) {
-    if (!org.data?.meta_low_balance_alerted_at) return;
+    if (!alertedAt && org.meta_low_balance_followup_hours == null) return;
     const cleared = await supabaseAdmin
       .from("organizations")
-      .update({ meta_low_balance_alerted_at: null })
+      .update(
+        followups
+          ? { meta_low_balance_alerted_at: null, meta_low_balance_followup_hours: null }
+          : { meta_low_balance_alerted_at: null },
+      )
       .eq("id", organizationId);
     if (cleared.error) console.error("meta_low_balance", cleared.error.code ?? "error");
     return;
   }
-  if (!shouldSendLowBalanceWhatsapp(true, alreadySent)) return;
-  const claim = supabaseAdmin
+  const followup = followups
+    ? dueLowBalanceFollowup({
+        low: true,
+        firstAlertAt: alertedAt,
+        followupHours: org.meta_low_balance_followup_hours,
+      })
+    : null;
+  if (!shouldSendLowBalanceWhatsapp(true, alreadySent) && !followup) return;
+  const phone = await alertPhone(organizationId, org.responsible_phone, org.finance_phone);
+  const name = org.responsible_name?.trim() || org.legal_name || "";
+  if (followup) {
+    const previous = org.meta_low_balance_followup_hours;
+    let claim = supabaseAdmin
+      .from("organizations")
+      .update({ meta_low_balance_followup_hours: followup })
+      .eq("id", organizationId)
+      .eq("meta_low_balance_alerted_at", alertedAt ?? "")
+      .select("id");
+    claim = previous == null ? claim.is("meta_low_balance_followup_hours", null) : claim.eq("meta_low_balance_followup_hours", previous);
+    const claimed = await claim;
+    if (claimed.error || !claimed.data?.length) {
+      if (claimed.error) console.error("meta_low_balance", claimed.error.code ?? "error");
+      return;
+    }
+    const sent = await sendLowBalanceWhatsapp(phone, name, "followup");
+    if (sent) return;
+    const released = await supabaseAdmin
+      .from("organizations")
+      .update({ meta_low_balance_followup_hours: previous })
+      .eq("id", organizationId)
+      .eq("meta_low_balance_followup_hours", followup);
+    if (released.error) console.error("meta_low_balance", released.error.code ?? "error");
+    return;
+  }
+  const stamp = lowBalanceAlertStamp();
+  let claim = supabaseAdmin
     .from("organizations")
-    .update({ meta_low_balance_alerted_at: lowBalanceAlertStamp() })
+    .update(
+      followups
+        ? { meta_low_balance_alerted_at: stamp, meta_low_balance_followup_hours: null }
+        : { meta_low_balance_alerted_at: stamp },
+    )
     .eq("id", organizationId)
     .select("id");
-  const claimed = org.data?.meta_low_balance_alerted_at
-    ? await claim.eq("meta_low_balance_alerted_at", org.data.meta_low_balance_alerted_at)
-    : await claim.is("meta_low_balance_alerted_at", null);
+  claim = alertedAt ? claim.eq("meta_low_balance_alerted_at", alertedAt) : claim.is("meta_low_balance_alerted_at", null);
+  const claimed = await claim;
   if (claimed.error || !claimed.data?.length) {
     if (claimed.error) console.error("meta_low_balance", claimed.error.code ?? "error");
     return;
   }
-  const phone = await alertPhone(
-    organizationId,
-    org.data?.responsible_phone,
-    org.data?.finance_phone,
-  );
-  const sent = await sendLowBalanceWhatsapp(
-    phone,
-    org.data?.responsible_name?.trim() || org.data?.legal_name || "",
-  );
+  const sent = await sendLowBalanceWhatsapp(phone, name);
   if (sent) return;
   const released = await supabaseAdmin
     .from("organizations")
-    .update({ meta_low_balance_alerted_at: null })
-    .eq("id", organizationId);
+    .update({ meta_low_balance_alerted_at: alertedAt })
+    .eq("id", organizationId)
+    .eq("meta_low_balance_alerted_at", stamp);
   if (released.error) console.error("meta_low_balance", released.error.code ?? "error");
+}
+
+async function loadLowBalanceOrg(organizationId: string) {
+  const full = await supabaseAdmin
+    .from("organizations")
+    .select(lowBalanceOrgColumns)
+    .eq("id", organizationId)
+    .maybeSingle();
+  if (!full.error) {
+    return {
+      followups: true,
+      org: {
+        responsible_name: full.data?.responsible_name ?? null,
+        responsible_phone: full.data?.responsible_phone ?? null,
+        finance_phone: full.data?.finance_phone ?? null,
+        legal_name: full.data?.legal_name ?? null,
+        meta_low_balance_alerted_at: full.data?.meta_low_balance_alerted_at ?? null,
+        meta_low_balance_followup_hours:
+          typeof full.data?.meta_low_balance_followup_hours === "number"
+            ? full.data.meta_low_balance_followup_hours
+            : null,
+      },
+    };
+  }
+  if (!/meta_low_balance_followup_hours/i.test(full.error.message)) {
+    if (!/meta_low_balance_alerted_at/i.test(full.error.message)) {
+      console.error("meta_low_balance", full.error.code ?? "error");
+    }
+    return null;
+  }
+  const basic = await supabaseAdmin
+    .from("organizations")
+    .select("responsible_name, responsible_phone, finance_phone, legal_name, meta_low_balance_alerted_at")
+    .eq("id", organizationId)
+    .maybeSingle();
+  if (basic.error) {
+    if (!/meta_low_balance_alerted_at/i.test(basic.error.message)) {
+      console.error("meta_low_balance", basic.error.code ?? "error");
+    }
+    return null;
+  }
+  return {
+    followups: false,
+    org: {
+      responsible_name: basic.data?.responsible_name ?? null,
+      responsible_phone: basic.data?.responsible_phone ?? null,
+      finance_phone: basic.data?.finance_phone ?? null,
+      legal_name: basic.data?.legal_name ?? null,
+      meta_low_balance_alerted_at: basic.data?.meta_low_balance_alerted_at ?? null,
+      meta_low_balance_followup_hours: null as number | null,
+    },
+  };
 }
 
 async function alertPhone(

@@ -713,6 +713,7 @@ export type Database = {
           commercial_name: string
           legal_name: string
           meta_low_balance_alerted_at: string | null
+          meta_low_balance_followup_hours: number | null
           responsible_email: string
           responsible_name: string
           responsible_phone: string
@@ -729,6 +730,7 @@ export type Database = {
           commercial_name?: string
           legal_name: string
           meta_low_balance_alerted_at?: string | null
+          meta_low_balance_followup_hours?: number | null
           responsible_email: string
           responsible_name: string
           responsible_phone: string
@@ -745,6 +747,7 @@ export type Database = {
           commercial_name?: string
           legal_name?: string
           meta_low_balance_alerted_at?: string | null
+          meta_low_balance_followup_hours?: number | null
           responsible_email?: string
           responsible_name?: string
           responsible_phone?: string

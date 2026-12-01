@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import {
   evolutionInstanceName,
   isLowMetaBalance,
+  dueLowBalanceFollowup,
   lowBalanceAlertStamp,
   lowBalanceAlreadyDelivered,
+  lowBalanceFollowupWhatsappText,
   lowBalanceSignal,
   isGhostButtonResponse,
   lowBalanceWhatsappText,
@@ -79,5 +81,19 @@ assert.equal(lowBalanceWhatsappTitle, "Saldo META baixo");
 assert.equal(lowBalanceWhatsappTitle.includes("*"), false);
 assert.match(lowBalanceWhatsappText("Walkup"), /^Olá Walkup /);
 assert.match(lowBalanceWhatsappText("  "), /^Olá cliente /);
+assert.match(lowBalanceFollowupWhatsappText(), /informe o saldo atual no sistema NEX/);
+assert.match(lowBalanceFollowupWhatsappText(), /link abaixo/);
+
+const firstAt = "2026-12-01T12:00:00.000Z";
+const hour = 60 * 60 * 1000;
+const at = (hours: number) => Date.parse(firstAt) + hours * hour;
+assert.equal(dueLowBalanceFollowup({ low: true, firstAlertAt: firstAt, followupHours: null, now: at(23) }), null);
+assert.equal(dueLowBalanceFollowup({ low: true, firstAlertAt: firstAt, followupHours: null, now: at(24) }), 24);
+assert.equal(dueLowBalanceFollowup({ low: true, firstAlertAt: firstAt, followupHours: 24, now: at(47) }), null);
+assert.equal(dueLowBalanceFollowup({ low: true, firstAlertAt: firstAt, followupHours: 24, now: at(48) }), 48);
+assert.equal(dueLowBalanceFollowup({ low: true, firstAlertAt: firstAt, followupHours: null, now: at(50) }), 48);
+assert.equal(dueLowBalanceFollowup({ low: true, firstAlertAt: firstAt, followupHours: 48, now: at(72) }), null);
+assert.equal(dueLowBalanceFollowup({ low: false, firstAlertAt: firstAt, followupHours: null, now: at(48) }), null);
+assert.equal(dueLowBalanceFollowup({ low: true, firstAlertAt: null, followupHours: null, now: at(48) }), null);
 
 console.log("low-balance tests ok");

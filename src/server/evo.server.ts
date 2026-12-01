@@ -12,6 +12,9 @@ import {
   evolutionInstanceName,
   isGhostButtonResponse,
   lowBalanceCreditUrl,
+  lowBalanceFollowupButtonLabel,
+  lowBalanceFollowupWhatsappText,
+  lowBalanceFollowupWhatsappTitle,
   lowBalanceWhatsappText,
   lowBalanceWhatsappTitle,
   whatsappNumber,
@@ -32,7 +35,11 @@ export function evolutionRuntime() {
   return { base, key };
 }
 
-export async function sendLowBalanceWhatsapp(phone: string, name: string) {
+export async function sendLowBalanceWhatsapp(
+  phone: string,
+  name: string,
+  notice: "first" | "followup" = "first",
+) {
   const number = whatsappNumber(phone);
   if (!number) {
     console.error("evo_low_balance", "invalid_phone");
@@ -44,22 +51,25 @@ export async function sendLowBalanceWhatsapp(phone: string, name: string) {
     return false;
   }
   const { base, headers, instance } = target;
-  const description = lowBalanceWhatsappText(name);
+  const followup = notice === "followup";
+  const title = followup ? lowBalanceFollowupWhatsappTitle : lowBalanceWhatsappTitle;
+  const description = followup ? lowBalanceFollowupWhatsappText() : lowBalanceWhatsappText(name);
+  const buttonLabel = followup ? lowBalanceFollowupButtonLabel : "Adicionar Saldo";
   const button = await evoPost(
     `${base}/message/sendButtons/${encodeURIComponent(instance)}`,
     headers,
     {
       number,
-      title: lowBalanceWhatsappTitle,
+      title,
       description,
       footer: "",
-      buttons: [{ type: "url", displayText: "Adicionar Saldo", url: lowBalanceCreditUrl }],
+      buttons: [{ type: "url", displayText: buttonLabel, url: lowBalanceCreditUrl }],
     },
   );
   if (button.ok && !isGhostButtonResponse(button.body)) return true;
   const text = await evoPost(`${base}/message/sendText/${encodeURIComponent(instance)}`, headers, {
     number,
-    text: `*${lowBalanceWhatsappTitle}*\n\n${description}\n${lowBalanceCreditUrl}`,
+    text: `*${title}*\n\n${description}\n${lowBalanceCreditUrl}`,
   });
   return text.ok;
 }

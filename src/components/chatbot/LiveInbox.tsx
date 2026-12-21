@@ -514,6 +514,9 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
   const pendingOpen = useRef("");
   const snapshotRequest = useRef(0);
   const appliedSnapshot = useRef(0);
+  const pendingPins = useRef(new Map<string, { pinned: boolean; through: number }>());
+  const reads = useRef(new Map<string, { updatedAt: string; through: number }>());
+  const claims = useRef(new Map<string, { name: string; through: number }>());
   const inFlight = useRef(false);
   const loadAgain = useRef(false);
   const historyRef = useRef<HTMLDivElement>(null);
@@ -536,6 +539,13 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
   const lastSent = useRef("");
   const hasSnapshot = useRef(false);
   selectedRef.current = selected;
+
+  async function markRead(id: string, updatedAt: string) {
+    const read = { updatedAt, through: Infinity };
+    reads.current.set(id, read);
+    const result = await markChatbotConversationReadFn({ data: { conversationId: id } }).catch(() => null);
+    read.through = result?.ok ? snapshotRequest.current : 0;
+  }
 
   async function load() {
     if (inFlight.current) {
@@ -566,7 +576,33 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
           continue;
         }
         const openId = selectedRef.current;
-        const conversations = result.data.conversations;
+        // Só consultas iniciadas após a resposta da gravação podem substituir o pino.
+        const pins = pendingPins.current;
+        for (const [id, pin] of pins) {
+          if (requestId > pin.through) pins.delete(id);
+        }
+        for (const pending of [reads.current, claims.current]) {
+          for (const [id, change] of pending) {
+            if (requestId > change.through) pending.delete(id);
+          }
+        }
+        const merged = result.data.conversations.map((item) => {
+          const pin = pins.get(item.id);
+          const claim = claims.current.get(item.id);
+          const read = reads.current.get(item.id);
+          const alreadyRead = read && read.updatedAt === item.updatedAt;
+          const viewing = item.id === openId && !document.hidden;
+          if (viewing && item.unreadCount && !alreadyRead) void markRead(item.id, item.updatedAt);
+          return {
+            ...item,
+            pinned: pin?.pinned ?? item.pinned,
+            unreadCount: viewing || alreadyRead ? 0 : item.unreadCount,
+            ...(claim && item.open && item.status !== "closed"
+              ? { status: "active" as const, assigneeName: claim.name, mine: true, open: false, botPaused: true }
+              : {}),
+          };
+        });
+        const conversations = pins.size ? inboxOrder(merged) : merged;
         appliedSnapshot.current = requestId;
         const next = { ...result.data, conversations };
         const opening = pendingOpen.current;
@@ -587,19 +623,6 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
           }
           return current && next.conversations.some((item) => item.id === current) ? current : "";
         });
-        if (openId && conversations.some((item) => item.id === openId)) {
-          void markChatbotConversationReadFn({ data: { conversationId: openId } }).then((marked) => {
-            if (!marked.ok) return;
-            setData((current) =>
-              current
-                ? {
-                    ...current,
-                    conversations: current.conversations.map((item) => (item.id === openId ? { ...item, unreadCount: 0 } : item)),
-                  }
-                : current,
-            );
-          });
-        }
       } while (loadAgain.current);
     } finally {
       inFlight.current = false;
@@ -906,9 +929,14 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
           }
         : snapshot,
     );
-    void markChatbotConversationReadFn({ data: { conversationId: id } });
+    if (current) void markRead(id, current.updatedAt);
     if (claiming) {
-      void assumeChatbotConversationFn({ data: { conversationId: id } }).then((result) => {
+      const claim = { name: attendantName, through: Infinity };
+      claims.current.set(id, claim);
+      void assumeChatbotConversationFn({ data: { conversationId: id } }).catch(() => ({
+        ok: false as const, message: "Não foi possível confirmar o atendimento.",
+      })).then((result) => {
+        claim.through = result.ok ? snapshotRequest.current : 0;
         if (result.ok) return;
         setMessage(result.message);
         void load();
@@ -916,8 +944,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
     }
   }
 
-  async function togglePin(id: string, pinned: boolean) {
-    const nextPinned = !pinned;
+  function showPin(id: string, nextPinned: boolean) {
     setData((current) =>
       current
         ? {
@@ -926,8 +953,18 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
           }
         : current,
     );
-    const result = await setChatbotConversationPinFn({ data: { conversationId: id, pinned: nextPinned } });
+  }
+
+  async function togglePin(id: string, pinned: boolean) {
+    if (pendingPins.current.get(id)?.through === Infinity) return;
+    const nextPinned = !pinned;
+    pendingPins.current.set(id, { pinned: nextPinned, through: Infinity });
+    showPin(id, nextPinned);
+    const result = await setChatbotConversationPinFn({ data: { conversationId: id, pinned: nextPinned } })
+      .catch(() => ({ ok: false as const, message: "Não foi possível confirmar a alteração do alfinete." }));
+    pendingPins.current.set(id, { pinned: result.ok ? nextPinned : pinned, through: snapshotRequest.current });
     if (!result.ok) {
+      showPin(id, pinned);
       setMessage(result.message);
       void load();
       return;

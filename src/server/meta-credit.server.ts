@@ -8,6 +8,7 @@ import {
   shouldSendLowBalanceWhatsapp,
   whatsappNumber,
 } from "@/lib/low-balance";
+import { requireMaster } from "@/server/clients.server";
 import { sendLowBalanceWhatsapp } from "@/server/evo.server";
 import { mmsMasterAutomation } from "@/lib/google-calendar";
 import { formatMetaFieldRead, type MetaFieldReport } from "@/lib/meta-balance-debug";
@@ -787,8 +788,7 @@ export async function refreshMasterMetaCredits(userId: string) {
 }
 
 export async function setMasterBalance(userId: string, organizationId: string, accountId: string, cents: number) {
-  const actor = await actorOf(userId);
-  if (actor.role !== "master") fail("Somente o master pode editar o saldo.");
+  await requireMaster(userId);
   if (!/^\d+$/.test(accountId) || !Number.isSafeInteger(cents) || cents < 0 || cents > 2147483647)
     fail("Conta ou saldo inválido.");
   const account = await selectedAccount(organizationId);

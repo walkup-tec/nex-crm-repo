@@ -211,7 +211,7 @@ function parseDraft(input: ClientDraft) {
   };
 }
 
-async function requireMaster(userId: string) {
+export async function requireMaster(userId: string) {
   const [{ data: profile, error: profileError }, { data: roles, error: roleError }] =
     await Promise.all([
       supabaseAdmin.from("profiles").select("id, is_blocked").eq("id", userId).maybeSingle(),

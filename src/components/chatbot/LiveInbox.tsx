@@ -39,7 +39,7 @@ import { ContactRecord } from "@/components/chatbot/ContactRecord";
 import { WhatsAppChannelStatus } from "@/components/nex/WhatsAppChannelStatus";
 import { MeetingDialog } from "@/components/chatbot/MeetingDialog";
 import { contractingButtonText, contractingFormUrl } from "@/lib/contracting";
-import {   absorbInboxThreadUpdates, acceptSnapshot, addedLeadTag, attendanceLabel, attendanceMark, attendancePhone, audioDurationLabel, audioWaveBars, clientPhoneLabel, composerAttachmentMax, composerDraftAfterSend, composerDraftChange, composerMediaChoices, composerMediaFile, composerSendsOnEnter, inferComposerMediaKind, voiceNoteName, voiceRecorderMime, defaultReturnSlot, headerAttendant, inboxContactLane, inboxDocumentTitle, inboxFiltersActive, inboxHistoryInitial, inboxHistoryPage, inboxLaneAfterOpen, inboxList, inboxOrder, inboxPollIntervalMs, inboxPollNotice, inboxTabCounts, mergeInboxThreadMessages, messageHistoryScrollTop, minutaFileName, pendingOutgoing, propostaFileName, propostaMessages, returnInstant, returnMonthCells, saoPauloToday, stickToLatestMessage, tagInk, waitingForHuman, whatsappMask, type ChatbotQuickReply, type ChatbotSnapshot, type ComposerMediaKind, type InboxTab, type InboxListFilters } from "@/lib/chatbot-evo";
+import {   stageTone, absorbInboxThreadUpdates, acceptSnapshot, addedLeadTag, attendanceLabel, attendanceMark, attendancePhone, audioDurationLabel, audioWaveBars, clientPhoneLabel, composerAttachmentMax, composerDraftAfterSend, composerDraftChange, composerMediaChoices, composerMediaFile, composerSendsOnEnter, inferComposerMediaKind, voiceNoteName, voiceRecorderMime, defaultReturnSlot, headerAttendant, inboxContactLane, inboxDocumentTitle, inboxFiltersActive, inboxHistoryInitial, inboxHistoryPage, inboxLaneAfterOpen, inboxList, inboxOrder, inboxPollIntervalMs, inboxPollNotice, inboxTabCounts, mergeInboxThreadMessages, messageHistoryScrollTop, minutaFileName, pendingOutgoing, propostaFileName, propostaMessages, returnInstant, returnMonthCells, saoPauloToday, stickToLatestMessage, tagInk, waitingForHuman, whatsappMask, type ChatbotQuickReply, type ChatbotSnapshot, type ComposerMediaKind, type InboxTab, type InboxListFilters } from "@/lib/chatbot-evo";
 
 function startChannels(rows: ChatbotSnapshot["connections"] | undefined) {
   const all = rows ?? [];
@@ -1773,7 +1773,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
             ))}
           </div>
           {person?.stage && (
-            <div className="inbox-stage" data-step={stageIndex} title={person.stage}>
+            <div className="inbox-stage" style={{ "--stage": stageTone(person.stage, stageIndex) } as React.CSSProperties} title={person.stage}>
               <Funnel size={14} />
               {stageIndex >= 0 && (
                 <span aria-hidden="true">
@@ -1875,6 +1875,12 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
     <ContactRecord
       contactId={contact?.id ?? ""}
       tick={savedMedia}
+      onMediaDeleted={(messageId) => {
+        if (!messageId) return;
+        const unsave = (item: InboxMessage) => item.id === messageId ? { ...item, saved: false } : item;
+        setThreadMessages((current) => current.map(unsave));
+        setData((current) => current ? { ...current, messages: current.messages.map(unsave) } : current);
+      }}
       meetingTick={meetingTick}
       showMeetings={data?.contractingForm === true}
       preview={contact ? { name: contact.name, phone: contact.phone, avatarUrl: contact.avatarUrl, channel, agent: headerAttendant(conversation?.assigneeName ?? "") } : null}
@@ -2126,7 +2132,10 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                           {expectsMedia(item) ? (
                             <ChatMedia
                               item={item}
-                              onSaved={() => setSavedMedia((value) => value + 1)}
+                              onSaved={() => {
+                                setThreadMessages((current) => current.map((row) => row.id === item.id ? { ...row, saved: true } : row));
+                                setSavedMedia((value) => value + 1);
+                              }}
                               onLayout={settleHistoryAfterMedia}
                             />
                           ) : (

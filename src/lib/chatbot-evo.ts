@@ -1599,6 +1599,15 @@ export const wonKanbanStage = "Sucesso";
 export const meetingKanbanStage = "Reunião";
 export const attendanceKanbanStage = "Atendimento";
 export const proposalKanbanStage = "Proposta";
+const stagePalette = ["var(--kanban-primary, var(--primary))", "var(--info)", "var(--warning)", "oklch(0.72 0.16 330)", "var(--kanban-success, var(--success))", "var(--destructive)"];
+
+export function stageTone(name: string, index: number) {
+  const key = name.trim().toLocaleLowerCase("pt-BR");
+  if (key === "sucesso") return "var(--kanban-success, var(--success))";
+  if (key === "perdido") return "var(--destructive)";
+  return index < 0 ? "var(--muted-foreground)" : stagePalette[index % stagePalette.length];
+}
+
 export const defaultKanbanStages = ["Novos leads", "Qualificação", "Proposta", "Negociação", "Ganho", wonKanbanStage];
 
 function recordedKanbanStage(name: string) {

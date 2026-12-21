@@ -5,6 +5,11 @@
   src: url("./geist.woff2") format("woff2");
 }
 /* Atendimento: as cores do redesenho ficam restritas à caixa e à ficha. */
+/* Captura as cores do Kanban antes das substituições locais do tema da caixa. */
+.chatbot-app {
+  --kanban-primary: var(--primary);
+  --kanban-success: var(--success);
+}
 .chatbot-app .live-inbox, .chatbot-app.live-inbox {
   font-family: "Inbox Geist", system-ui, sans-serif;
   --primary-glow: oklch(0.6 0.2 260);
@@ -219,10 +224,8 @@
 .live-inbox .inbox-stage { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); gap: 6px; font-size: 11px; }
 .live-inbox .inbox-stage > span:first-of-type:not(:last-child) { width: 54px; display: flex; gap: 2px; flex: none; }
 .live-inbox .inbox-stage i { flex: 1; height: 3px; border-radius: 3px; background: var(--border); }
-.live-inbox .inbox-stage i[data-filled=true] { background: var(--primary-soft); }
-.live-inbox .inbox-stage[data-step="0"] i[data-filled=true] { background: var(--cyan); }
-.live-inbox .inbox-stage i[data-filled=true]:has(~ i:last-child[data-filled=true]),
-.live-inbox .inbox-stage i:last-child[data-filled=true]:not(:first-child) { background: var(--success); }
+.live-inbox .inbox-stage i[data-filled=true] { background: var(--stage); }
+.live-inbox .inbox-stage > svg, .live-inbox .contact-panel h3.inbox-stage > svg { color: var(--stage); }
 .live-inbox .conversation-tags:empty { display: none; }
 .chatbot-app .live-inbox .conversation-tags { gap: 4px; }
 .chatbot-app .live-inbox .conversation-tag, .live-inbox .contact-panel .tag-chip { font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 30px; min-height: 22px; }
@@ -462,3 +465,25 @@
   .chatbot-app.chatbot-expanded .page.live-inbox { padding: 0; }
   .chatbot-app.chatbot-expanded .live-inbox .inbox-layout > :is(.conversation-list,.chat-area) { border: none; border-radius: 0; }
 }
+
+.live-inbox .contact-files .saved-media-row {
+  position: relative;
+  min-width: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.live-inbox .saved-media-row > :first-child { margin-right: 36px; overflow-wrap: anywhere; }
+.live-inbox .saved-media-delete {
+  position: absolute;
+  top: 8px;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: var(--destructive);
+  border-radius: 10px;
+}
+.live-inbox .saved-media-delete:is(:hover,[aria-expanded=true]) { background: color-mix(in srgb, var(--destructive) 14%, transparent); }
+.live-inbox .saved-media-confirm { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.live-inbox .saved-media-confirm p { flex-basis: 100%; font-size: 12px; }

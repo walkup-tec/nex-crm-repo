@@ -564,6 +564,14 @@ export const renameChatbotContactFn = createServerFn({ method: "POST" })
     return guard(() => renameChatbotContact(context.userId, data.contactId, data.name));
   });
 
+export const deleteChatbotContactFileFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: { contactId: string; fileId: string }) => data)
+  .handler(async ({ context, data }) => {
+    const { deleteChatbotContactFile } = await import("@/server/chatbot.server");
+    return guard(() => deleteChatbotContactFile(context.userId, data.contactId, data.fileId));
+  });
+
 export const renameChatbotContactFileFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: { fileId: string; name: string }) => data)

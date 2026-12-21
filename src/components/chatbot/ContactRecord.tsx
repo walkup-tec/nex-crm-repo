@@ -1,4 +1,4 @@
-import { Check, ChevronDown, BadgeCheck, FileText, MessageCircle, NotebookPen, Package, Tags, Funnel, Smartphone, UserRound, Copy } from "lucide-react";
+import { Trash2, Check, ChevronDown, BadgeCheck, FileText, MessageCircle, NotebookPen, Package, Tags, Funnel, Smartphone, UserRound, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import {
   chatbotContactProfileFn,
   registerChatbotClientFn,
   registerChatbotNexClientFn,
+  deleteChatbotContactFileFn,
   renameChatbotContactFileFn,
   renameChatbotContactFn,
   setChatbotContactDealFn,
@@ -22,7 +23,7 @@ import {
 import { contractingFormUrl } from "@/lib/contracting";
 import { applyMask, documentDigits, rgDigits } from "@/lib/masks";
 import { LeadMeetings } from "@/components/chatbot/CalendarMeetings";
-import { clientPhoneLabel, contactExtraDataCount, leadOriginChoices, leadOriginValue, messageClock, negotiatedCents, negotiatedLabel, savedMediaTitle, type ChatbotContactProfile, type LeadOriginChoice } from "@/lib/chatbot-evo";
+import { stageTone, clientPhoneLabel, contactExtraDataCount, leadOriginChoices, leadOriginValue, messageClock, negotiatedCents, negotiatedLabel, savedMediaTitle, type ChatbotContactProfile, type LeadOriginChoice } from "@/lib/chatbot-evo";
 
 const contactProfileCache = new Map<string, ChatbotContactProfile>();
 let leadOriginsCache: LeadOriginChoice[] | null = null;
@@ -121,13 +122,39 @@ function SavedMediaName({
 
 function SavedMediaRow({
   file,
+  contactId,
+  onDeleted,
   onRenamed,
 }: {
+  contactId: string;
+  onDeleted: (messageId: string) => void;
   file: ChatbotContactProfile["files"][number];
   onRenamed: (fileId: string, name: string) => void;
 }) {
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState("");
+
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  async function deleteFile() {
+    if (deleting || opening) return;
+    setDeleting(true);
+    setOpenError("");
+    try {
+      const result = await deleteChatbotContactFileFn({ data: { contactId, fileId: file.id } });
+      if (!result.ok) {
+        setOpenError(result.message);
+        return;
+      }
+      contactProfileCache.delete(contactId);
+      onDeleted(result.data.messageId);
+    } catch {
+      setOpenError("Não foi possível confirmar a exclusão. Atualize a ficha e tente novamente.");
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   async function openFile() {
     if (opening) return;
@@ -143,13 +170,28 @@ function SavedMediaRow({
   }
 
   return (
-    <li>
+    <li className="saved-media-row">
       <SavedMediaName file={file} onRenamed={onRenamed} />
       <time dateTime={file.createdAt}>{messageClock(file.createdAt)}</time>
-      <button type="button" className="contact-file-open" disabled={opening} onClick={() => void openFile()}>
+      <button type="button" className="contact-file-open" disabled={opening || deleting} onClick={() => void openFile()}>
         {opening ? "Abrindo" : "Abrir"}
       </button>
-      {openError ? <span className="contact-file-error">{openError}</span> : null}
+      <button type="button" className="saved-media-delete" disabled={opening || deleting}
+        aria-label={`Excluir ${savedMediaTitle(file.mime, file.name)} de ${messageClock(file.createdAt)}`}
+        title="Excluir mídia" aria-expanded={confirming}
+        onClick={() => { setOpenError(""); setConfirming(!confirming); }}>
+        <Trash2 size={16} />
+      </button>
+      {confirming && (
+        <div className="saved-media-confirm" role="group" aria-label="Confirmar exclusão">
+          <p>Excluir permanentemente o arquivo salvo e seu registro na ficha? A mensagem original será mantida.</p>
+          <Button type="button" size="sm" variant="outline" disabled={deleting} onClick={() => setConfirming(false)}>Cancelar</Button>
+          <Button type="button" size="sm" variant="destructive" disabled={deleting} onClick={() => void deleteFile()}>
+            {deleting ? "Excluindo…" : "Excluir"}
+          </Button>
+        </div>
+      )}
+      {openError ? <span role="alert" className="contact-file-error">{openError}</span> : null}
     </li>
   );
 }
@@ -177,6 +219,7 @@ function ProfileAvatar({ name, avatarUrl }: { name: string; avatarUrl: string })
 export function ContactRecord({
   contactId,
   tick,
+  onMediaDeleted,
   meetingTick = 0,
   showMeetings = false,
   preview,
@@ -184,6 +227,7 @@ export function ContactRecord({
 }: {
   contactId: string;
   tick: number;
+  onMediaDeleted?: (messageId: string) => void;
   meetingTick?: number;
   showMeetings?: boolean;
   preview: { name: string; phone: string; avatarUrl: string; channel?: string; agent?: string } | null;
@@ -780,7 +824,7 @@ export function ContactRecord({
           </section>
           <div className="contact-divider"><Funnel size={13} />Funil de atendimento</div>
           <section className="contact-section">
-            <h3 className="inbox-stage"><Funnel />{profile.stage || "Kanban"}</h3>
+            <h3 className="inbox-stage" style={{ "--stage": stageTone(profile.stage || "", profile.stages.indexOf(profile.stage)) } as React.CSSProperties}><Funnel />{profile.stage || "Kanban"}</h3>
             {profile.stageReady ? (
               <select className="contact-stage" aria-label="Etapa do kanban" value={profile.stage} disabled={savingLinks} onChange={(event) => void saveStage(event.target.value)}>
                 <option value="">Sem etapa</option>
@@ -941,6 +985,13 @@ export function ContactRecord({
                       <SavedMediaRow
                         key={file.id}
                         file={file}
+                        contactId={profile.id}
+                        onDeleted={(messageId) => {
+                          setProfile((current) => current?.id === profile.id
+                            ? { ...current, files: current.files.filter((item) => item.id !== file.id) }
+                            : current);
+                          onMediaDeleted?.(messageId);
+                        }}
                         onRenamed={(fileId, name) =>
                           setProfile((current) =>
                             current

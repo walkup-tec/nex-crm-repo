@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { callChatbotContactFn, listChatbotKanbanFn } from "@/lib/chatbot.functions";
 import {
+  stageTone,
   defaultKanbanStages,
   negotiatedLabel,
   type ChatbotKanbanCard,
@@ -20,15 +21,6 @@ import {
 
 const openConversationKey = "nex-kanban-conversation";
 const kanbanCacheKey = "nex.kanban.board";
-
-const stagePalette = ["var(--primary)", "var(--info)", "var(--warning)", "oklch(0.72 0.16 330)", "var(--success)", "var(--destructive)"];
-
-function stageTone(name: string, index: number) {
-  const key = name.trim().toLocaleLowerCase("pt-BR");
-  if (key === "sucesso") return "var(--success)";
-  if (key === "perdido") return "var(--destructive)";
-  return stagePalette[index % stagePalette.length];
-}
 
 function readKanbanCache(): { stages: string[]; cards: ChatbotKanbanCard[]; ready: boolean } | null {
   try {

@@ -2917,7 +2917,7 @@ async function storeIncoming(connection: Record<string, unknown>, data: unknown,
       // Re-apply webhook with base64:true when Evolution delivered media metadata without bytes.
       void ensureWebhook(instanceName, true);
     }
-    const warm = warmIncomingMedia(instanceName, externalId, content.mediaKind, record, messageId
+    const warm = warmIncomingMedia(instanceName, externalId, content.mediaKind, record, inserted && messageId
       ? {
           organizationId,
           contactId,
@@ -3351,9 +3351,7 @@ export async function chatbotMessageMedia(userId: string, messageId: string) {
     } catch {
       file = null;
     }
-    if (file && contactId) {
-      void persistMessageMedia(owned.organizationId, contactId, messageId, file).catch(() => null);
-    }
+    // Ler uma mensagem não deve recriar uma mídia removida da ficha.
   }
   if (!file) {
     // Keep the client retrying instead of a hard fail while Evolution finishes downloading bytes.
@@ -4968,6 +4966,57 @@ export async function renameChatbotContact(userId: string, contactId: string, na
   if (updated.error) fail(schemaMessage(updated.error.message));
   if (!updated.data) fail("Esse contato não pertence à sua empresa.");
   return { name: clean };
+}
+
+export async function deleteChatbotContactFile(userId: string, contactId: string, fileId: string) {
+  const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+  if (typeof contactId !== "string" || typeof fileId !== "string" || !uuid.test(contactId) || !uuid.test(fileId)) {
+    fail("Identificação de mídia inválida.");
+  }
+  const { organizationId, admin } = await membership(userId, "inbox");
+  const file = await table("chatbot_contact_files")
+    .select("message_id, storage_path")
+    .eq("organization_id", organizationId)
+    .eq("contact_id", contactId)
+    .eq("id", fileId)
+    .maybeSingle();
+  if (file.error || !file.data) fail("Mídia não encontrada nesta ficha.");
+  const path = cell(file.data, "storage_path");
+  const base = [organizationId, contactId, fileId].join("/") + ".";
+  if (!path.startsWith(base) || !/^[a-z0-9]{1,10}$/i.test(path.slice(base.length))) {
+    fail("O caminho da mídia não corresponde à ficha.");
+  }
+  const messageId = cell(file.data, "message_id");
+  if (messageId) {
+    const owned = await ownedChatMessage(userId, messageId);
+    if (owned.organizationId !== organizationId || cell(owned.conversation, "contact_id") !== contactId) {
+      fail("Esta conversa não corresponde à ficha.");
+    }
+    const instance = cell(owned.connection, "instance_name");
+    const external = cell(owned.message, "external_id");
+    if (external) {
+      mediaRawCache.delete(mediaRawKey(instance, external));
+      for (const kind of ["image", "video", "audio", "document"] as const) {
+        mediaFileCache.delete(mediaCacheKey(instance, external, kind));
+      }
+    }
+  } else if (!admin) {
+    fail("Somente um administrador pode excluir mídias sem mensagem vinculada.");
+  }
+
+  // Manter a referência até o Storage confirmar a remoção permite repetir a operação.
+  const removed = await supabaseAdmin.storage.from(mediaBucket).remove([path]);
+  if (removed.error) fail("Não foi possível excluir o arquivo. Tente novamente.");
+  const deleted = await table("chatbot_contact_files")
+    .delete()
+    .eq("organization_id", organizationId)
+    .eq("contact_id", contactId)
+    .eq("id", fileId)
+    .eq("storage_path", path)
+    .select("id")
+    .maybeSingle();
+  if (deleted.error || !deleted.data) fail("Arquivo removido. Tente novamente para concluir a exclusão da ficha.");
+  return { messageId };
 }
 
 export async function renameChatbotContactFile(userId: string, fileId: string, name: string) {

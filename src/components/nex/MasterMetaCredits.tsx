@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Ban,
@@ -123,7 +123,9 @@ function toRows(clients: ListedClient[]): CreditRow[] {
 export function MasterMetaCredits() {
   const dark = useNexDark();
   const [period, setPeriod] = useState<MetaPeriod>({ mode: "total" });
-  const [clients, setClients] = useState<ListedClient[]>([]);
+  const [clients, setClients] = useState<ListedClient[] | null>(null);
+  const listRequest = useRef(0);
+  const [listError, setListError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -139,26 +141,39 @@ export function MasterMetaCredits() {
   const [editError, setEditError] = useState("");
 
   const loadClients = useCallback(async () => {
+    const request = ++listRequest.current;
     setLoading(true);
-    setError("");
+    setListError("");
     try {
       const result = await listClientsFn();
+      if (request !== listRequest.current) return false;
       if (!result.ok) {
-        setError(result.message);
-        setClients([]);
-        return;
+        setClients(null);
+        setListError(result.message);
+        return false;
       }
       setClients(result.data);
+      return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível carregar os créditos.");
-      setClients([]);
+      if (request !== listRequest.current) return false;
+      if (!(err instanceof TypeError && /failed to fetch|networkerror|load failed/i.test(err.message))) {
+        setClients(null);
+      }
+      setListError("Não foi possível carregar as contas. Verifique a conexão e tente novamente.");
+      return false;
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadClients();
+    const reconnect = () => void loadClients();
+    reconnect();
+    window.addEventListener("online", reconnect);
+    return () => {
+      listRequest.current++;
+      window.removeEventListener("online", reconnect);
+    };
   }, [loadClients]);
 
   // Ao abrir Créditos Meta, varre saldos e dispara WhatsApp das contas baixas
@@ -185,12 +200,16 @@ export function MasterMetaCredits() {
     setError("");
     setNotice("");
     try {
-      const result = await refreshMasterMetaCreditsFn();
-      if (!result.ok) {
-        setError(result.message);
+      if (listError || clients === null) {
+        await loadClients();
         return;
       }
-      await loadClients();
+      const result = await refreshMasterMetaCreditsFn().catch(() => null);
+      if (!(await loadClients())) return;
+      if (!result?.ok) {
+        setError("Lista recarregada com os saldos registrados na NEX. A sincronização com a Meta não foi concluída.");
+        return;
+      }
       const { synced, skipped, failed, total } = result.data;
       if (failed > 0) {
         setNotice(
@@ -317,13 +336,14 @@ export function MasterMetaCredits() {
           onClick={() => void refreshBalances()}
         >
           <RefreshCw className={cn("size-4", refreshing ? "animate-spin" : "")} />
-          {refreshing ? "Atualizando" : "Atualizar"}
+          {refreshing ? "Atualizando" : listError ? "Tentar novamente" : "Atualizar"}
         </Button>
       </div>
 
-      {error ? (
+      {listError || error ? (
         <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {error}
+          {listError || error}
+          {listError && clients !== null && " Exibindo os últimos dados carregados."}
         </p>
       ) : null}
       {notice ? (
@@ -332,49 +352,51 @@ export function MasterMetaCredits() {
         </p>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <DashboardKpiCard
-          icon={CreditCard}
-          accentColor="#3b82f6"
-          label="Saldo total de créditos"
-          value={loading ? "…" : moneyFromCents(totalCents)}
-          comparison={loading ? "" : `Limite baixo ≤ ${moneyFromCents(lowBalanceLimitCents)}`}
-        />
-        <DashboardKpiCard
-          icon={Coins}
-          accentColor="#14b8a6"
-          label="Contas com saldo"
-          value={loading ? "…" : String(withBalance.length)}
-          comparison={
-            loading ? "" : `${Math.round((withBalance.length / totalKnown) * 100)}% do total (${known.length})`
-          }
-        />
-        <DashboardKpiCard
-          icon={AlertCircle}
-          accentColor="#ef4444"
-          label="Contas com saldo baixo"
-          value={loading ? "…" : String(lowBalance.length)}
-          comparison={
-            loading ? "" : `${Math.round((lowBalance.length / totalKnown) * 100)}% do total (${known.length})`
-          }
-        />
-        <DashboardKpiCard
-          icon={Ban}
-          accentColor="#f43f5e"
-          label="Contas sem saldo"
-          value={loading ? "…" : String(emptyBalance.length)}
-          comparison={
-            loading ? "" : `${Math.round((emptyBalance.length / totalKnown) * 100)}% do total (${known.length})`
-          }
-        />
-      </div>
+      {clients === null && !loading ? null : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <DashboardKpiCard
+            icon={CreditCard}
+            accentColor="#3b82f6"
+            label="Saldo total de créditos"
+            value={loading ? "…" : moneyFromCents(totalCents)}
+            comparison={loading ? "" : `Limite baixo ≤ ${moneyFromCents(lowBalanceLimitCents)}`}
+          />
+          <DashboardKpiCard
+            icon={Coins}
+            accentColor="#14b8a6"
+            label="Contas com saldo"
+            value={loading ? "…" : String(withBalance.length)}
+            comparison={
+              loading ? "" : `${Math.round((withBalance.length / totalKnown) * 100)}% do total (${known.length})`
+            }
+          />
+          <DashboardKpiCard
+            icon={AlertCircle}
+            accentColor="#ef4444"
+            label="Contas com saldo baixo"
+            value={loading ? "…" : String(lowBalance.length)}
+            comparison={
+              loading ? "" : `${Math.round((lowBalance.length / totalKnown) * 100)}% do total (${known.length})`
+            }
+          />
+          <DashboardKpiCard
+            icon={Ban}
+            accentColor="#f43f5e"
+            label="Contas sem saldo"
+            value={loading ? "…" : String(emptyBalance.length)}
+            comparison={
+              loading ? "" : `${Math.round((emptyBalance.length / totalKnown) * 100)}% do total (${known.length})`
+            }
+          />
+        </div>
+      )}
 
       <section className={`${dashPanel} overflow-hidden`}>
         <div className="flex flex-col gap-3 border-b border-slate-200 p-4 dark:border-slate-400/10 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div>
             <h2 className={`text-lg font-bold ${dashTitle}`}>Contas de anúncio</h2>
             <p className={`mt-0.5 text-[13px] ${dashMuted}`}>
-              {loading ? "Carregando…" : `${filtered.length} conta(s) na visão atual`}
+              {loading ? "Carregando…" : clients === null ? "Dados indisponíveis" : `${filtered.length} conta(s) na visão atual`}
             </p>
           </div>
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
@@ -424,6 +446,12 @@ export function MasterMetaCredits() {
                 <tr>
                   <td colSpan={7} className={`px-5 py-8 text-center ${dashMuted}`}>
                     Carregando contas…
+                  </td>
+                </tr>
+              ) : clients === null ? (
+                <tr>
+                  <td colSpan={7} className={`px-5 py-8 text-center ${dashMuted}`}>
+                    A lista de contas está indisponível. Clique em “Tentar novamente”.
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
@@ -486,7 +514,7 @@ export function MasterMetaCredits() {
                       <td className="px-4 py-3">
                         <div className={cn("font-semibold tabular-nums", dashStrong)}>
                           {row.balanceKnown ? moneyFromCents(row.balanceCents) : "—"}
-                          {row.editable && (
+                          {row.editable && !listError && (
                             <Button type="button" variant="ghost" size="icon" className="ml-1 size-6"
                               aria-label={"Editar saldo de " + row.clientName}
                               onClick={() => {

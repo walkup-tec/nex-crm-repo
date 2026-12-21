@@ -464,7 +464,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
   const [signatureOpen, setSignatureOpen] = useState(false);
   const [signatureTermDays, setSignatureTermDays] = useState<30 | 60 | 90 | 180 | 365>(90);
   const [pending, setPending] = useState(false);
-  const [finishing, setFinishing] = useState(false);
+  const [finishingId, setFinishingId] = useState<string | null>(null);
   const [blockingBots, setBlockingBots] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [botsOpen, setBotsOpen] = useState(false);
@@ -722,6 +722,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
     })),
   ];
 
+  const finishLabel = conversation?.status === "closed" ? "Finalizado" : finishingId === conversation?.id ? "Finalizando" : "Finalizar";
   const composerOpen = Boolean(conversation && (conversation.open || conversation.mine));
   useEffect(() => {
     setReplyTo(null);
@@ -982,10 +983,13 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
   }
 
   async function finish(id: string) {
-    if (finishing) return;
-    setFinishing(true);
-    const result = await finishChatbotConversationFn({ data: { conversationId: id } });
-    setFinishing(false);
+    if (finishingId) return;
+    setFinishingId(id);
+    const result = await finishChatbotConversationFn({ data: { conversationId: id } }).catch(() => ({
+      ok: false as const,
+      message: "Não foi possível confirmar a finalização. Confira o estado da conversa.",
+    }));
+    setFinishingId(null);
     if (!result.ok) {
       setMessage(result.message);
       return;
@@ -1958,7 +1962,10 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                 ["robo", "Robô", Bot],
                 ["todos", "Todas", Inbox],
               ] as const).map(([key, label, Icon]) => (
-                <button key={key} type="button" role="tab" aria-selected={lane === key} onClick={() => setLane(key)}>
+                <button key={key} type="button" role="tab" aria-selected={lane === key}
+                  className={key === "aguardando" && laneCounts.aguardando > 0 ? "has-waiting" : undefined}
+                  onClick={() => setLane(key)}
+                >
                   <span><Icon size={14} />{laneCount(key)}</span>
                   {label}
                 </button>
@@ -2058,8 +2065,8 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                       <ArrowRightLeft /><span>Transferir</span>
                     </Button>
                   ) : null}
-                  <Button type="button" size="sm" className="inbox-brand-action" title="Finalizar" aria-label="Finalizar" disabled={finishing || conversation.status === "closed"} onClick={() => void finish(conversation.id)}>
-                    <CircleCheck /><span>{finishing ? "Finalizando" : "Finalizar"}</span>
+                  <Button type="button" size="sm" className="inbox-brand-action" title={finishLabel} disabled={finishingId !== null || conversation.status === "closed"} onClick={() => void finish(conversation.id)}>
+                    <CircleCheck /><span>{finishLabel}</span>
                   </Button>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>

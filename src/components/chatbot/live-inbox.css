@@ -176,6 +176,7 @@
   background: var(--surface);
   box-shadow: var(--shadow-soft);
 }
+.chatbot-app .live-inbox .list-lanes button.has-waiting { background: #facc15; color: #312100; }
 .chatbot-app .live-inbox .list-filter-panel { border-radius: 16px; padding: 16px; }
 .chatbot-app .live-inbox .conversation-scroll { padding: 0 7px 8px; }
 .chatbot-app .live-inbox .conversation-row {
@@ -188,7 +189,14 @@
   transition: background-color .16s;
 }
 .chatbot-app .live-inbox .conversation-row:hover { background: var(--muted); }
-.chatbot-app .live-inbox .conversation-row.pinned:not(.selected):not(:hover) { background: transparent; }
+.chatbot-app .live-inbox .conversation-row.pinned {
+  --pin-color: color-mix(in srgb, var(--primary) 62%, var(--foreground));
+  background: color-mix(in srgb, var(--pin-color) 10%, var(--card));
+}
+.chatbot-app .live-inbox .conversation-row.pinned:hover { background: color-mix(in srgb, var(--pin-color) 15%, var(--card)); }
+.chatbot-app .live-inbox .conversation-row.pinned.selected { background: color-mix(in srgb, var(--pin-color) 14%, var(--selected)); }
+.chatbot-app .live-inbox .conversation-name .pin-toggle.pinned { color: var(--pin-color); }
+.chatbot-app .live-inbox .pin-toggle.pinned svg { fill: currentColor; }
 .chatbot-app .live-inbox .conversation-row.selected { background: var(--selected); outline: none; }
 .chatbot-app .live-inbox .conversation-row.waiting-human { box-shadow: inset 3px 0 var(--cyan); }
 .chatbot-app .live-inbox .conversation-name { display: flex; align-items: center; gap: 4px; }

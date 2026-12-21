@@ -1,4 +1,5 @@
 import { Trash2, Check, ChevronDown, BadgeCheck, FileText, MessageCircle, NotebookPen, Package, Tags, Funnel, Smartphone, UserRound, Copy } from "lucide-react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
@@ -25,12 +26,8 @@ import { applyMask, documentDigits, rgDigits } from "@/lib/masks";
 import { LeadMeetings } from "@/components/chatbot/CalendarMeetings";
 import { stageTone, clientPhoneLabel, contactExtraDataCount, leadOriginChoices, leadOriginValue, messageClock, negotiatedCents, negotiatedLabel, savedMediaTitle, type ChatbotContactProfile, type LeadOriginChoice } from "@/lib/chatbot-evo";
 
-const contactProfileCache = new Map<string, ChatbotContactProfile>();
-let leadOriginsCache: LeadOriginChoice[] | null = null;
-
-function rememberContactProfile(data: ChatbotContactProfile) {
-  contactProfileCache.set(data.id, data);
-  return data;
+export function createContactCache() {
+  return { profiles: new Map<string, ChatbotContactProfile>(), origins: null as LeadOriginChoice[] | null };
 }
 
 function RegisteredMark({ label }: { label: string }) {
@@ -147,11 +144,9 @@ function SavedMediaRow({
         setOpenError(result.message);
         return;
       }
-      contactProfileCache.delete(contactId);
       onDeleted(result.data.messageId);
     } catch {
       // A resposta pode ter se perdido depois da exclusão. Repetir somente a leitura.
-      contactProfileCache.delete(contactId);
       for (const delay of [1000, 3000]) {
         await new Promise((resolve) => window.setTimeout(resolve, delay));
         const check = await chatbotContactProfileFn({ data: { contactId } }).catch(() => null);
@@ -228,7 +223,12 @@ function ProfileAvatar({ name, avatarUrl }: { name: string; avatarUrl: string })
   );
 }
 
+function cleanNote(value: string) {
+  return value.replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
 export function ContactRecord({
+  cache,
   contactId,
   tick,
   onMediaDeleted,
@@ -238,6 +238,7 @@ export function ContactRecord({
   onRenamed,
 }: {
   contactId: string;
+  cache: ReturnType<typeof createContactCache>;
   tick: number;
   onMediaDeleted?: (messageId: string) => void;
   meetingTick?: number;
@@ -245,18 +246,22 @@ export function ContactRecord({
   preview: { name: string; phone: string; avatarUrl: string; channel?: string; agent?: string } | null;
   onRenamed: (contactId: string, name: string) => void;
 }) {
-  const [profile, setProfile] = useState<ChatbotContactProfile | null>(null);
+  const [initial] = useState(() => cache.profiles.get(contactId) ?? null);
+  const [profile, setProfile] = useState(initial);
+  const [retry, setRetry] = useState(0);
+  const [loadError, setLoadError] = useState("");
+  const revision = useRef(0);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(initial?.name ?? preview?.name ?? "");
   const [savingName, setSavingName] = useState(false);
   const [savingLinks, setSavingLinks] = useState(false);
-  const [origins, setOrigins] = useState<LeadOriginChoice[]>([]);
+  const [origins, setOrigins] = useState<LeadOriginChoice[]>(cache.origins ?? []);
   const [creatingClient, setCreatingClient] = useState(false);
-  const [deal, setDeal] = useState("");
-  const [documentDraft, setDocumentDraft] = useState("");
-  const [rgDraft, setRgDraft] = useState("");
-  const [noteDraft, setNoteDraft] = useState("");
+  const [deal, setDeal] = useState(initial ? negotiatedLabel(initial.negotiatedCents) : "");
+  const [documentDraft, setDocumentDraft] = useState(applyMask("doc", initial?.document ?? ""));
+  const [rgDraft, setRgDraft] = useState(applyMask("rg", initial?.rg ?? ""));
+  const [noteDraft, setNoteDraft] = useState(cleanNote(initial?.note ?? ""));
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const contactRef = useRef(contactId);
   contactRef.current = contactId;
@@ -278,92 +283,69 @@ export function ContactRecord({
     setContractingUrl(contactId ? contractingFormUrl(window.location.origin, contactId) : "");
   }, [contactId]);
 
-  function applyProfile(data: ChatbotContactProfile) {
-    rememberContactProfile(data);
-    selectedTagIdsRef.current = data.tags.filter((item) => item.selected).map((item) => item.id);
-    selectedProductIdsRef.current = data.products.filter((item) => item.selected).map((item) => item.id);
-    setProfile(data);
-    setDraft(data.name);
-    setDocumentDraft(applyMask("doc", data.document));
-    setRgDraft(applyMask("rg", data.rg));
-    setNoteDraft(data.note.replace(/\s+/g, " ").trim().slice(0, 300));
-    setDeal(negotiatedLabel(data.negotiatedCents));
-    setLinkCopied(false);
-    setIdCopied(false);
-  }
-
-  function commitProfile(data: ChatbotContactProfile) {
-    rememberContactProfile(data);
-    setProfile(data);
-  }
+  useEffect(() => {
+    if (!profile || profile.id !== contactId) return;
+    revision.current++;
+    cache.profiles.set(contactId, profile);
+    selectedTagIdsRef.current = profile.tags.filter((item) => item.selected).map((item) => item.id);
+    selectedProductIdsRef.current = profile.products.filter((item) => item.selected).map((item) => item.id);
+  }, [cache, contactId, profile]);
 
   useEffect(() => {
-    setEditing(false);
-    setExtraOpen(false);
-    setLinkCopied(false);
-    setIdCopied(false);
-    setMediaOpen(false);
-    setRefreshing(false);
-    setRefreshed(false);
-    setError("");
-    if (!contactId) {
-      setProfile(null);
-      setOrigins([]);
-      return;
-    }
-    const cached = contactProfileCache.get(contactId);
-    if (cached) {
-      applyProfile(cached);
-    } else {
-      setProfile(null);
-      setDocumentDraft("");
-      setRgDraft("");
-      setNoteDraft("");
-      setDeal("");
-      setDraft(preview?.name ?? "");
-    }
-    if (leadOriginsCache) setOrigins(leadOriginsCache);
-    else setOrigins([]);
+    if (!contactId) return;
     let active = true;
-    void chatbotContactProfileFn({ data: { contactId } }).then((result) => {
+    let timer: number | undefined;
+    const before = cache.profiles.get(contactId);
+    const version = revision.current;
+    setLoadError("");
+    async function refresh(attempt: number) {
+      const result = await chatbotContactProfileFn({ data: { contactId } }).catch(() => null);
       if (!active) return;
-      if (!result.ok) {
-        if (!contactProfileCache.has(contactId)) setError(result.message);
+      const temporary = !result || (!result.ok && result.message === "Não foi possível concluir a operação do atendimento.");
+      if (temporary && attempt < 2) {
+        timer = window.setTimeout(() => void refresh(attempt + 1), attempt ? 2000 : 600);
         return;
       }
-      applyProfile(result.data);
-    }).catch(() => {
-      if (active) setError("Não foi possível atualizar a ficha. Verifique a conexão.");
-    });
-    void listLeadOriginCampaignsFn().then((result) => {
-      if (!active || !result.ok) return;
-      const choices = leadOriginChoices(result.data);
-      leadOriginsCache = choices;
-      setOrigins(choices);
-    }).catch(() => {
-      if (active && !leadOriginsCache) setOrigins([]);
-    });
+      if (!result?.ok) {
+        if (!temporary) {
+          cache.profiles.delete(contactId);
+          setProfile(null);
+        }
+        setLoadError(temporary && before ? "Exibindo a última ficha salva." : result?.message ?? "Não foi possível carregar a ficha.");
+        return;
+      }
+      if (result.data.id !== contactId || version !== revision.current) return;
+      const next = replaceEqualDeep(before, result.data);
+      if (next === before) return;
+      setProfile(next);
+      // Preserve campos que o atendente começou a editar durante a consulta.
+      if (!before || next.name !== before.name) setDraft(value => !before || value === before.name ? next.name : value);
+      if (!before || next.document !== before.document) setDocumentDraft(value =>
+        !before || value === applyMask("doc", before.document) ? applyMask("doc", next.document) : value);
+      if (!before || next.rg !== before.rg) setRgDraft(value =>
+        !before || value === applyMask("rg", before.rg) ? applyMask("rg", next.rg) : value);
+      if (!before || next.note !== before.note) setNoteDraft(value =>
+        !before || value === cleanNote(before.note) ? cleanNote(next.note) : value);
+      if (!before || next.negotiatedCents !== before.negotiatedCents) setDeal(value =>
+        !before || value === negotiatedLabel(before.negotiatedCents) ? negotiatedLabel(next.negotiatedCents) : value);
+    }
+    void refresh(0);
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
-  }, [contactId]);
+  }, [cache, contactId, tick, retry]);
 
   useEffect(() => {
-    if (!contactId || !tick) return;
+    if (!contactId) return;
     let active = true;
-    void chatbotContactProfileFn({ data: { contactId } }).then((result) => {
+    void listLeadOriginCampaignsFn().then((result) => {
       if (!active || !result.ok) return;
-      rememberContactProfile(result.data);
-      selectedTagIdsRef.current = result.data.tags.filter((item) => item.selected).map((item) => item.id);
-      selectedProductIdsRef.current = result.data.products.filter((item) => item.selected).map((item) => item.id);
-      setProfile(result.data);
-    }).catch(() => {
-      if (active) setError("Falha de conexão ao atualizar as mídias.");
-    });
-    return () => {
-      active = false;
-    };
-  }, [contactId, tick]);
+      cache.origins = replaceEqualDeep(cache.origins, leadOriginChoices(result.data));
+      setOrigins(cache.origins);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [cache, contactId]);
 
   useEffect(() => {
     if (!refreshed) return;
@@ -412,7 +394,6 @@ export function ContactRecord({
         showRg: data.showRg,
         agendaEmails: data.agendaEmails,
       };
-      rememberContactProfile(updated);
       return updated;
     });
     setDocumentDraft(applyMask("doc", data.document));
@@ -436,7 +417,7 @@ export function ContactRecord({
     }
     setError("");
     setEditing(false);
-    commitProfile({ ...profile, name: result.data.name });
+    setProfile({ ...profile, name: result.data.name });
     setDraft(result.data.name);
     onRenamed(profile.id, result.data.name);
   }
@@ -453,7 +434,7 @@ export function ContactRecord({
     }
     setError("");
     setNoteDraft(result.data.note);
-    commitProfile({ ...profile, note: result.data.note });
+    setProfile({ ...profile, note: result.data.note });
   }
 
   async function saveIdentity(field: "document" | "rg") {
@@ -476,11 +457,11 @@ export function ContactRecord({
     }
     setError("");
     if (field === "document") {
-      commitProfile({ ...profile, document: result.data.value });
+      setProfile({ ...profile, document: result.data.value });
       setDocumentDraft(applyMask("doc", result.data.value));
       return;
     }
-    commitProfile({ ...profile, rg: result.data.value });
+    setProfile({ ...profile, rg: result.data.value });
     setRgDraft(applyMask("rg", result.data.value));
   }
 
@@ -496,7 +477,7 @@ export function ContactRecord({
       return;
     }
     setError("");
-    commitProfile({ ...profile, negotiatedCents: result.data.cents });
+    setProfile({ ...profile, negotiatedCents: result.data.cents });
     setDeal(negotiatedLabel(result.data.cents));
   }
 
@@ -510,7 +491,7 @@ export function ContactRecord({
       return;
     }
     setError("");
-    commitProfile({ ...profile, clientOwnerId: result.data.ownerId });
+    setProfile({ ...profile, clientOwnerId: result.data.ownerId });
   }
 
   async function createNexClient() {
@@ -528,13 +509,13 @@ export function ContactRecord({
       result.data.noticeSent ? "" : "O aviso de agendamento não foi enviado no WhatsApp.",
     ].filter(Boolean);
     setError(notes.join(" "));
-    commitProfile({ ...profile, nexClientId: result.data.organizationId });
+    setProfile({ ...profile, nexClientId: result.data.organizationId });
   }
 
   async function saveStage(stage: string) {
     if (!profile || savingLinks) return;
     const previous = profile;
-    commitProfile({ ...profile, stage });
+    setProfile({ ...profile, stage });
     setSavingLinks(true);
     const result = await setChatbotContactStageFn({ data: { contactId: profile.id, stage } });
     setSavingLinks(false);
@@ -566,7 +547,7 @@ export function ContactRecord({
     if (!profile || savingLinks) return;
     const previous = profile;
     const selected = origins.find((item) => leadOriginValue(item) === value);
-    commitProfile({
+    setProfile({
       ...profile,
       origin: selected ? { id: selected.id, platform: selected.platform, name: selected.name } : null,
     });
@@ -574,12 +555,12 @@ export function ContactRecord({
     const result = await setChatbotContactOriginFn({ data: { contactId: profile.id, origin: value } });
     setSavingLinks(false);
     if (!result.ok) {
-      commitProfile(previous);
+      setProfile(previous);
       setError(result.message);
       return;
     }
     setError("");
-    commitProfile({ ...previous, origin: result.data.origin });
+    setProfile({ ...previous, origin: result.data.origin });
   }
 
   function toggleTag(tagId: string) {
@@ -596,7 +577,6 @@ export function ContactRecord({
         ...current,
         tags: current.tags.map((item) => ({ ...item, selected: next.includes(item.id) })),
       };
-      rememberContactProfile(updated);
       return updated;
     });
     tagSaveChain.current = tagSaveChain.current
@@ -614,7 +594,6 @@ export function ContactRecord({
         const refreshed = await chatbotContactProfileFn({ data: { contactId } });
         if (contactRef.current !== contactId || !refreshed.ok) return;
         selectedTagIdsRef.current = refreshed.data.tags.filter((item) => item.selected).map((item) => item.id);
-        rememberContactProfile(refreshed.data);
         setProfile((current) => (current ? { ...current, tags: refreshed.data.tags } : current));
       });
   }
@@ -633,7 +612,6 @@ export function ContactRecord({
         ...current,
         products: current.products.map((item) => ({ ...item, selected: next.includes(item.id) })),
       };
-      rememberContactProfile(updated);
       return updated;
     });
     productSaveChain.current = productSaveChain.current
@@ -651,13 +629,17 @@ export function ContactRecord({
         const refreshed = await chatbotContactProfileFn({ data: { contactId } });
         if (contactRef.current !== contactId || !refreshed.ok) return;
         selectedProductIdsRef.current = refreshed.data.products.filter((item) => item.selected).map((item) => item.id);
-        rememberContactProfile(refreshed.data);
         setProfile((current) => (current ? { ...current, products: refreshed.data.products } : current));
       });
   }
 
   return (
     <aside className="contact-panel" aria-label="Cadastro do contato">
+      {loadError && (
+        <div role="status" className="contact-section">
+          {loadError} <button type="button" onClick={() => setRetry(value => value + 1)}>Tentar novamente</button>
+        </div>
+      )}
       {!contactId ? (
         <div className="contact-placeholder">
           <strong>Nenhum contato selecionado</strong>
@@ -678,7 +660,7 @@ export function ContactRecord({
             </>
           ) : null}
           <div className="contact-placeholder">
-            <p>{error || "Carregando o contato..."}</p>
+            {!loadError && <p>Carregando o contato...</p>}
           </div>
         </>
       ) : (

@@ -3428,8 +3428,7 @@ export async function chatbotContactProfile(userId: string, contactId: string): 
       console.error("contract_signed_sync", error instanceof Error ? error.message : "fail");
     }
   })();
-  const contact = await contactCardRow(organizationId, contactId);
-  const org = await organizationCard(organizationId);
+  const [contact, org] = await Promise.all([contactCardRow(organizationId, contactId), organizationCard(organizationId)]);
   if (org.contractingLink) {
     try {
       const { rematchMeetingsForLead } = await import("@/server/google-calendar.server");
@@ -3443,7 +3442,7 @@ export async function chatbotContactProfile(userId: string, contactId: string): 
     rowsOrMissing(table("chatbot_products").select("id, name").eq("organization_id", organizationId).order("name", { ascending: true })),
     rowsOrMissing(table("chatbot_contact_tags").select("tag_id").eq("contact_id", contactId).eq("organization_id", organizationId)),
     rowsOrMissing(table("chatbot_contact_products").select("product_id").eq("contact_id", contactId).eq("organization_id", organizationId)),
-    rows(table("chatbot_contact_files").select("id, message_id, name, mime_type, storage_path, created_at").eq("contact_id", contactId).eq("organization_id", organizationId).order("created_at", { ascending: false })),
+    rows(table("chatbot_contact_files").select("id, message_id, name, mime_type, created_at").eq("contact_id", contactId).eq("organization_id", organizationId).order("created_at", { ascending: false })),
     rowsOrMissing(table("chatbot_stages").select("name, position").eq("organization_id", organizationId).order("position", { ascending: true })),
     latestContracting(organizationId, contactId),
     rowsOrMissing(table("lead_meetings").select("attendee_email, attendees").eq("organization_id", organizationId).eq("lead_id", contactId).order("created_at", { ascending: false }).limit(100)),
@@ -3452,24 +3451,19 @@ export async function chatbotContactProfile(userId: string, contactId: string): 
   const selectedTags = new Set(tagLinks.rows.map((row) => cell(row, "tag_id")));
   const selectedProducts = new Set(productLinks.rows.map((row) => cell(row, "product_id")));
   const stageReady = contact.stageReady && !stages.missing;
-  const paths = files.map((row) => cell(row, "storage_path")).filter(Boolean);
-  const [signed, nexClientId, contractSigned] = await Promise.all([
-    paths.length
-      ? supabaseAdmin.storage.from(mediaBucket).createSignedUrls(paths, 60 * 60)
-      : Promise.resolve({ data: [] as { path?: string; signedUrl?: string }[] }),
+  // A URL temporária é gerada sob demanda por chatbotContactFileUrl.
+  const [nexClientId, contractSigned] = await Promise.all([
     nexClientIdForDocument(intake?.cnpj ?? ""),
     contractWasSigned(organizationId, contactId),
   ]);
-  const signedUrls = new Map((signed.data ?? []).map((item) => [item.path ?? "", item.signedUrl ?? ""]));
   const savedFiles = files.map((row) => {
-    const storagePath = cell(row, "storage_path");
     return {
       id: cell(row, "id"),
       messageId: cell(row, "message_id"),
       name: cell(row, "name"),
       mime: cell(row, "mime_type"),
       createdAt: cell(row, "created_at"),
-      url: storagePath ? signedUrls.get(storagePath) ?? "" : "",
+      url: "",
     };
   });
   const showDocument = "showDocument" in contact ? contact.showDocument : org.showDocument;

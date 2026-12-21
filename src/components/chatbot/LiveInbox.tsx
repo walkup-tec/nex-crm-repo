@@ -35,7 +35,7 @@ import {
   setChatbotConversationPinFn,
   transferChatbotConversationFn,
 } from "@/lib/chatbot.functions";
-import { ContactRecord } from "@/components/chatbot/ContactRecord";
+import { ContactRecord, createContactCache } from "@/components/chatbot/ContactRecord";
 import { WhatsAppChannelStatus } from "@/components/nex/WhatsAppChannelStatus";
 import { MeetingDialog } from "@/components/chatbot/MeetingDialog";
 import { contractingButtonText, contractingFormUrl } from "@/lib/contracting";
@@ -1910,8 +1910,11 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
 
   const availableChannels = startChannels(data?.connections);
   const showRecord = Boolean(contact && recordOpen);
+  const contactCache = useMemo(createContactCache, [data?.organizationId]);
   const record = (
     <ContactRecord
+      key={[data?.organizationId, contact?.id].join(":")}
+      cache={contactCache}
       contactId={contact?.id ?? ""}
       tick={savedMedia}
       onMediaDeleted={(messageId) => {

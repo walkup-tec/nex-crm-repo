@@ -1130,7 +1130,7 @@ async function warmIncomingMedia(
   externalId: string,
   kind: "image" | "video" | "audio" | "document",
   record: unknown,
-  persist?: { organizationId: string; contactId: string; messageId: string; remoteJid?: string; fromMe?: boolean },
+  remoteJid: string,
 ) {
   if (!instanceName || !externalId) return;
   rememberMediaRaw(instanceName, externalId, record);
@@ -1144,22 +1144,9 @@ async function warmIncomingMedia(
       base64: immediate.base64,
       kind: immediate.kind,
     });
-    if (persist?.messageId) {
-      await persistMessageMedia(persist.organizationId, persist.contactId, persist.messageId, {
-        mime: immediate.mime,
-        base64: immediate.base64,
-        kind: immediate.kind,
-      }).catch(() => null);
-    }
     return;
   }
-  const file = await fetchWahaMedia(instanceName, externalId, kind, {
-    raw: record,
-    remoteJid: persist?.remoteJid,
-    fromMe: persist?.fromMe,
-  }).catch(() => null);
-  if (!file || !persist?.messageId) return;
-  await persistMessageMedia(persist.organizationId, persist.contactId, persist.messageId, file).catch(() => null);
+  await fetchWahaMedia(instanceName, externalId, kind, { raw: record, remoteJid }).catch(() => null);
 }
 
 export async function sendChatbotMedia(userId: string, conversationId: string, input: { kind: string; name: string; mime: string; base64: string }) {
@@ -1225,11 +1212,6 @@ export async function sendChatbotMedia(userId: string, conversationId: string, i
   if (externalId) {
     rememberMediaFile(instanceName, externalId, { mime: file.mime, base64: raw, kind: file.kind });
   }
-  void persistMessageMedia(organizationId, cell(conversation.data, "contact_id"), messageId, {
-    mime: file.mime,
-    base64: raw,
-    kind: file.kind,
-  }).catch(() => null);
   const startingAttendance = !assignee || assignee !== userId || cell(conversation.data, "status") !== "active";
   const assigned = await assignConversation(conversationId, organizationId, userId, {
     status: "active",
@@ -2482,26 +2464,8 @@ async function storeIncoming(connection: Record<string, unknown>, data: unknown,
     return;
   }
   if (content.mediaKind && externalId) {
-    let messageId = cell(saved.data, "id");
-    if (!messageId) {
-      const existingMedia = await table("chatbot_messages")
-        .select("id")
-        .eq("conversation_id", conversationId)
-        .eq("external_id", externalId)
-        .maybeSingle();
-      messageId = cell(existingMedia.data, "id");
-    }
     const instanceName = cell(connection, "instance_name");
-    const warm = warmIncomingMedia(instanceName, externalId, content.mediaKind, record, inserted && messageId
-      ? {
-          organizationId,
-          contactId,
-          messageId,
-          remoteJid: whatsappRemoteJid(phone),
-          fromMe: outgoing,
-        }
-      : undefined);
-    // Persist ASAP so the inbox does not sit on "Carregando" waiting for a late getBase64.
+    const warm = warmIncomingMedia(instanceName, externalId, content.mediaKind, record, whatsappRemoteJid(phone));
     await Promise.race([warm, new Promise<void>((resolve) => setTimeout(resolve, 8_000))]);
   }
   // Envios do aparelho não iniciam fluxos, avaliações ou notificações de entrada.
@@ -2823,11 +2787,8 @@ async function persistMessageMedia(
   contactId: string,
   messageId: string,
   file: { mime: string; base64: string; kind: "image" | "video" | "audio" | "document" },
-  options?: { includeAudio?: boolean },
 ) {
   if (!organizationId || !contactId || !messageId || !file.base64 || !file.kind) return;
-  // Áudio toca no inbox via WAHA/cache; não polui "mídias salvas" do contato automaticamente.
-  if (file.kind === "audio" && !options?.includeAudio) return;
   const existing = await table("chatbot_contact_files").select("id").eq("organization_id", organizationId).eq("message_id", messageId).maybeSingle();
   if (!existing.error && existing.data) return;
   await ensureMediaBucket();
@@ -2951,7 +2912,7 @@ export async function saveChatbotContactMedia(userId: string, messageId: string)
     },
   );
   if (!file) fail("Não foi possível salvar essa mídia.");
-  await persistMessageMedia(owned.organizationId, contactId, messageId, file, { includeAudio: true });
+  await persistMessageMedia(owned.organizationId, contactId, messageId, file);
   const savedRow = await table("chatbot_contact_files").select("id").eq("organization_id", owned.organizationId).eq("message_id", messageId).maybeSingle();
   if (savedRow.error || !savedRow.data) fail("Não foi possível salvar a mídia no contato.");
   return { saved: true as const };

@@ -351,7 +351,7 @@ function ChatMedia({
             });
           }}
         >
-          {saved ? "Salvo no contato" : saving ? "Salvando" : "Salvar"}
+          {saved ? "Salvo no contato" : saving ? "Salvando" : "Salvar no contato"}
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={() => downloadMedia(file, documentName)}>
           Baixar
@@ -1311,7 +1311,6 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
         return;
       }
       setMessage("");
-      setSavedMedia((value) => value + 1);
       void load();
     } catch {
       setOutgoing((current) => current.filter((item) => !previews.some((preview) => preview.id === item.id)));
@@ -1344,7 +1343,6 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
         return;
       }
       setMessage("");
-      setSavedMedia((value) => value + 1);
       void load();
     } catch {
       setOutgoing((current) => current.filter((item) => item.id !== preview.id));

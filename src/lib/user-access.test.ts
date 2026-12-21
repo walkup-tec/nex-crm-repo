@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  activeMetaClientIds,
   adsConnectionSections,
   adsDashboardOrder,
   commercialOffer,
@@ -41,3 +42,17 @@ assert.equal(masterSeesUserAccess({ role: "client_user", organizationId: "ads", 
 assert.equal(masterSeesUserAccess({ role: "client_admin", organizationId: "hosting", platforms }), false);
 assert.equal(masterSeesUserAccess({ role: "client_admin", organizationId: "hosting", platforms: null }), true);
 assert.equal(masterSeesUserAccess({ role: "client_admin", organizationId: null, platforms }), false);
+
+const responsible = { id: "owner", organization_id: "company", is_blocked: true };
+const assistant = { id: "staff", organization_id: "company", is_blocked: false };
+const rolesForAlerts = new Map([
+  ["owner", "client_admin"],
+  ["staff", "client_user"],
+  ["other", "client_admin"],
+] as const);
+assert.equal(activeMetaClientIds([responsible, assistant], rolesForAlerts).size, 0);
+responsible.is_blocked = false;
+assistant.is_blocked = true;
+assert.equal(activeMetaClientIds([responsible, assistant], rolesForAlerts).has("company"), true);
+responsible.is_blocked = true;
+assert.equal(activeMetaClientIds([responsible, { ...assistant, id: "other", is_blocked: false }], rolesForAlerts).has("company"), true);

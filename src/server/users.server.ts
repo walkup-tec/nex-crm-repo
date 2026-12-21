@@ -4,6 +4,7 @@ import { sendInviteWhatsapp } from "@/server/evo.server";
 import { appUrl, sendInviteEmail } from "@/server/mail.server";
 
 import {
+  activeMetaClientIds,
   masterSeesUserAccess,
   metaConnectionBroken,
   organizationHasAdsAccess,
@@ -259,7 +260,7 @@ export async function listMetaConnectionProblems(userId: string): Promise<MetaCo
   if (!ids.length) return [];
   const [orgs, people, roles] = await Promise.all([
     supabaseAdmin.from("organizations").select("id, legal_name, commercial_name").in("id", ids),
-    supabaseAdmin.from("profiles").select("id, full_name, organization_id").in("organization_id", ids),
+    supabaseAdmin.from("profiles").select("id, full_name, organization_id, is_blocked").in("organization_id", ids),
     roleMap(),
   ]);
   const organizations = orgs.error && /commercial_name/i.test(orgs.error.message)
@@ -276,13 +277,14 @@ export async function listMetaConnectionProblems(userId: string): Promise<MetaCo
       }),
     ]),
   );
+  const active = activeMetaClientIds(people.data ?? [], roles);
   const adminName = new Map<string, string>();
   for (const person of people.data ?? []) {
-    if (!person.organization_id || roles.get(person.id) !== "client_admin") continue;
+    if (person.is_blocked || !person.organization_id || roles.get(person.id) !== "client_admin") continue;
     const name = person.full_name?.trim();
     if (name) adminName.set(person.organization_id, name);
   }
-  return ids.map((id) => ({ organizationId: id, name: adminName.get(id) || orgName.get(id) || "Cliente" }));
+  return ids.filter((id) => active.has(id)).map((id) => ({ organizationId: id, name: adminName.get(id) || orgName.get(id) || "Cliente" }));
 }
 
 export async function listUsers(userId: string) {
@@ -297,6 +299,7 @@ export async function listUsers(userId: string) {
     organizationPlatforms(),
   ]);
   const broken = brokenOrganizationIds(connections);
+  const active = activeMetaClientIds(rows, roles);
   const names = new Map(rows.map((row) => [row.id, row.full_name]));
   const ownPermissions = permissions.get(actor.id) ?? defaultPermissions;
   const visible = rows.filter((row) => {
@@ -315,7 +318,10 @@ export async function listUsers(userId: string) {
       listed.adsMeta = platforms ? platform?.adsMeta === true : true;
       listed.adsGoogle = platforms ? platform?.adsGoogle === true : false;
       listed.metaLinked = Boolean(listed.adsMeta && row.organization_id && linked.has(row.organization_id));
-      listed.metaProblem = Boolean(listed.adsMeta && row.organization_id && broken.has(row.organization_id));
+      listed.metaProblem = Boolean(
+        !listed.blocked && listed.adsMeta && row.organization_id &&
+        active.has(row.organization_id) && broken.has(row.organization_id),
+      );
       return listed;
     }),
   };

@@ -33,6 +33,19 @@ export type MetaConnectionProblem = {
   name: string;
 };
 
+export function activeMetaClientIds(
+  profiles: ReadonlyArray<{ id: string; organization_id: string | null; is_blocked: boolean }>,
+  roles: ReadonlyMap<string, UserRole>,
+) {
+  const ids = new Set<string>();
+  for (const profile of profiles) {
+    if (profile.organization_id && !profile.is_blocked && roles.get(profile.id) === "client_admin") {
+      ids.add(profile.organization_id);
+    }
+  }
+  return ids;
+}
+
 export function metaConnectionBroken(
   row: { status?: string | null; connectedAt?: string | null; lastError?: string | null; expiresAt?: string | null },
   now = Date.now(),

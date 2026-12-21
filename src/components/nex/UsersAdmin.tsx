@@ -1,7 +1,7 @@
 import { useRouteContext } from "@tanstack/react-router";
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Check, CircleAlert, Plus, Search } from "lucide-react";
-import { MetaProblemsContext } from "./use-meta-connection-problems";
+import { MetaProblemsContext, metaAccessChangedEvent } from "./use-meta-connection-problems";
 import { AppShell } from "@/components/nex/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -408,6 +408,7 @@ export function UsersAdmin() {
 
 function MetaAccountMark({ user }: { user: ListedUser }) {
   const problems = useContext(MetaProblemsContext);
+  if (user.blocked) return <span aria-label="Acesso bloqueado">—</span>;
   const linked = user.metaLinked;
   const problem = problems?.some((item) => item.organizationId === user.organizationId) ?? user.metaProblem;
   if (problem) {
@@ -479,6 +480,7 @@ function RowActions({
             setRowError(result.message);
             return;
           }
+          window.dispatchEvent(new Event(metaAccessChangedEvent));
           await onChanged();
         }}
       >

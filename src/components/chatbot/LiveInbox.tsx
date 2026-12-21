@@ -2147,7 +2147,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                                 </div>
                               ) : null}
                               <span className="message-text">{item.text}</span>
-                              <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}{item.direction === "out" && (item.sendStatus === "sent" || !!item.externalId) && <Check size={14} aria-label="Enviado" />}</time>
+                              <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}{item.direction === "out" && (item.sendStatus === "sent" || !!item.externalId) && <span title="Envio registrado. Entrega não confirmada."><Check size={14} aria-label="Envio registrado. Entrega não confirmada." /></span>}</time>
                             </div>
                           )}
                           {item.direction === "out" && (item.sendStatus === "uploading" || (expectsMedia(item) && item.sendStatus === "sent")) ? (

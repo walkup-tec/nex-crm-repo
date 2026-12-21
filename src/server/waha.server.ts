@@ -150,6 +150,22 @@ export async function resolveLid(instance: string, lid: string) {
   return str(info["pn"]).split("@")[0] || "";
 }
 
+// O nono dígito brasileiro pode diferir do número registrado no WhatsApp.
+// Use o identificador que a própria sessão resolveu, inclusive quando for um LID.
+async function recipient(session: string, number: string) {
+  const address = chatId(number);
+  if (!address.endsWith("@c.us")) return address;
+  const phone = address.split("@")[0]!;
+  const query = new URLSearchParams({ session, phone });
+  const contact = row(await api("contacts/check-exists?" + query));
+  const resolved = str(contact["chatId"]);
+  if (contact["numberExists"] === false) throw Error("Número não encontrado no WhatsApp. Confira o telefone do contato.");
+  if (contact["numberExists"] !== true || !/^\d+@(c\.us|lid|s\.whatsapp\.net)$/.test(resolved)) {
+    throw Error("A WAHA não confirmou o destino da mensagem.");
+  }
+  return chatId(resolved);
+}
+
 export async function presence(instance: string, number: string, presence: string, delay: number) {
   const path = sessionName(instance) + "/presence";
   const id = chatId(number);
@@ -160,7 +176,7 @@ export async function presence(instance: string, number: string, presence: strin
 
 export async function send(instance: string, input: Row, timeout = 20000) {
   const session = sessionName(instance);
-  const to = chatId(str(input["number"]));
+  const to = await recipient(session, str(input["number"]));
   const quoted = str(row(row(input["quoted"])["key"])["id"]);
   const common = { session, chatId: to, ...(quoted ? { reply_to: quoted } : {}) };
   const kind = input["audio"] ? "audio" : str(input["mediatype"]);
@@ -171,6 +187,7 @@ export async function send(instance: string, input: Row, timeout = 20000) {
     ...(kind === "audio" ? { convert: true } : {}),
   } : { ...common, text: str(input["text"]), linkPreview: false };
   const result = row(await api(method, "POST", payload, timeout));
+  if (result["ack"] === -1 || result["ackName"] === "ERROR") throw Error("O WhatsApp recusou a mensagem.");
   const id = str(result["id"]) || str(row(result["id"])["_serialized"]) || str(row(result["key"])["id"]);
   if (!id) throw Error("A WAHA não confirmou o identificador da mensagem.");
   return { key: { id } };

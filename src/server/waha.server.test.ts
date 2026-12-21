@@ -32,6 +32,19 @@ async function run() {
       assert.equal(body.config.webhooks[0].url, "https://nex.invalid/api/chatbot/waha");
       state = "SCAN_QR_CODE";
     }
+    if (path === "/api/contacts/check-exists") {
+      const query = new URL(url).searchParams;
+      assert.equal(init.method, "GET");
+      assert.equal(query.get("session"), session);
+      const number = query.get("phone");
+      if (number === "5551998765432") return Response.json({ numberExists: true, chatId: "555198765432@c.us" });
+      if (number === "5511999999998") return Response.json({ numberExists: true, chatId: "987654321@lid" });
+      if (number === "5511999999997") return Response.json({ numberExists: false });
+      if (number === "5511999999996") return Response.json({ numberExists: true });
+      assert.equal(number, phone);
+      return Response.json({ numberExists: true, chatId });
+    }
+    if (body.text === "rejected") return Response.json({ id: "failed", ack: -1 });
     if (path.endsWith("/auth/qr")) return Response.json({ data: "YWJj", mimetype: "image/png" });
     if (path.startsWith("/api/files/")) return new Response("abc");
     if (body.text === "fail") return new Response(key, { status: 401 });
@@ -76,6 +89,18 @@ async function run() {
   }
   assert.equal(await waha.download(instance, "m", chatId, { media: { url: "https://other.invalid/api/sessions" } }), null);
   await assert.rejects(waha.send(instance, { number: phone, text: "fail" }), /HTTP 401/);
+  await waha.send(instance, { number: "5551998765432", text: "teste" });
+  assert.equal(calls.at(-1)?.body["chatId"], "555198765432@c.us");
+  await waha.send(instance, { number: "5511999999998", audio: "YWJj" });
+  assert.equal(calls.at(-1)?.body["chatId"], "987654321@lid");
+  const count = calls.length;
+  await waha.send(instance, { number: "123456789000@g.us", text: "grupo" });
+  assert.equal(calls.length, count + 1);
+  assert.equal(calls.at(-1)?.body["chatId"], "123456789000@g.us");
+  await assert.rejects(waha.send(instance, { number: "5511999999997", text: "não enviar" }), /não encontrado/);
+  await assert.rejects(waha.send(instance, { number: "5511999999996", text: "não enviar" }), /não confirmou/);
+  assert.equal(calls.slice(count + 1).filter(c => c.method === "POST").length, 0);
+  await assert.rejects(waha.send(instance, { number: phone, text: "rejected" }), /recusou/);
   await waha.remove(instance, true);
   assert.equal(calls.at(-1)?.path, "/api/sessions/nex-testA/logout");
   await waha.remove(instance);

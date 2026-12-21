@@ -2175,7 +2175,7 @@ export type ChatbotContactProfile = {
   stages: string[];
   tags: { id: string; name: string; color: string; selected: boolean }[];
   products: { id: string; name: string; selected: boolean }[];
-  files: { id: string; name: string; mime: string; createdAt: string; url: string }[];
+  files: { id: string; messageId?: string; name: string; mime: string; createdAt: string; url: string }[];
   dealReady: boolean;
   negotiatedCents: number | null;
   clientOwnerId: string;

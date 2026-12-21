@@ -43,6 +43,10 @@ export function WhatsAppChannelStatus({ enabled }: { enabled: boolean }) {
           setChannels(result.data);
           setVisible(true);
         }
+      } catch {
+        // Uma falha de transporte não confirma o estado dos canais.
+        if (active) setVisible(false);
+        again.current = false;
       } finally {
         loading.current = false;
         if (again.current && active) {

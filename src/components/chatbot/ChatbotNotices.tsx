@@ -49,8 +49,17 @@ export function ChatbotNotices() {
       }, 180);
     }
 
+    let pending = false;
+    let retryAt = 0;
     async function tick() {
-      const result = await chatbotNoticeTickFn();
+      if (pending || Date.now() < retryAt || !navigator.onLine) return;
+      pending = true;
+      const result = await chatbotNoticeTickFn().catch(() => null);
+      pending = false;
+      if (!result) {
+        retryAt = Date.now() + 15000;
+        return;
+      }
       if (!active || !result.ok) return;
       const previous = seen.current;
       const cue = noticeCue(previous, { messages: result.data.messageIds, queues: result.data.queueIds });

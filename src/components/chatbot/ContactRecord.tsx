@@ -150,7 +150,19 @@ function SavedMediaRow({
       contactProfileCache.delete(contactId);
       onDeleted(result.data.messageId);
     } catch {
-      setOpenError("Não foi possível confirmar a exclusão. Atualize a ficha e tente novamente.");
+      // A resposta pode ter se perdido depois da exclusão. Repetir somente a leitura.
+      contactProfileCache.delete(contactId);
+      for (const delay of [1000, 3000]) {
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
+        const check = await chatbotContactProfileFn({ data: { contactId } }).catch(() => null);
+        if (!check?.ok || check.data.id !== contactId) continue;
+        if (!check.data.files.some((row) => row.id === file.id)) {
+          onDeleted(file.messageId ?? "");
+          return;
+        }
+      }
+      setConfirming(false);
+      setOpenError("A conexão com a NEX falhou. Atualize a ficha para conferir se a mídia ainda está salva.");
     } finally {
       setDeleting(false);
     }
@@ -320,12 +332,16 @@ export function ContactRecord({
         return;
       }
       applyProfile(result.data);
+    }).catch(() => {
+      if (active) setError("Não foi possível atualizar a ficha. Verifique a conexão.");
     });
     void listLeadOriginCampaignsFn().then((result) => {
       if (!active || !result.ok) return;
       const choices = leadOriginChoices(result.data);
       leadOriginsCache = choices;
       setOrigins(choices);
+    }).catch(() => {
+      if (active && !leadOriginsCache) setOrigins([]);
     });
     return () => {
       active = false;
@@ -341,6 +357,8 @@ export function ContactRecord({
       selectedTagIdsRef.current = result.data.tags.filter((item) => item.selected).map((item) => item.id);
       selectedProductIdsRef.current = result.data.products.filter((item) => item.selected).map((item) => item.id);
       setProfile(result.data);
+    }).catch(() => {
+      if (active) setError("Falha de conexão ao atualizar as mídias.");
     });
     return () => {
       active = false;
@@ -366,9 +384,13 @@ export function ContactRecord({
     setRefreshed(false);
     setError("");
     const requestedId = profile.id;
-    const result = await chatbotContactProfileFn({ data: { contactId: requestedId } });
+    const result = await chatbotContactProfileFn({ data: { contactId: requestedId } }).catch(() => null);
     if (contactRef.current !== requestedId) return;
     setRefreshing(false);
+    if (!result) {
+      setError("Não foi possível atualizar a ficha. Verifique a conexão.");
+      return;
+    }
     if (!result.ok) {
       setError(result.message);
       return;

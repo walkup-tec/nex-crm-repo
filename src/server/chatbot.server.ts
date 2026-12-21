@@ -3942,7 +3942,7 @@ export async function chatbotContactProfile(userId: string, contactId: string): 
     rowsOrMissing(table("chatbot_products").select("id, name").eq("organization_id", organizationId).order("name", { ascending: true })),
     rowsOrMissing(table("chatbot_contact_tags").select("tag_id").eq("contact_id", contactId).eq("organization_id", organizationId)),
     rowsOrMissing(table("chatbot_contact_products").select("product_id").eq("contact_id", contactId).eq("organization_id", organizationId)),
-    rows(table("chatbot_contact_files").select("id, name, mime_type, storage_path, created_at").eq("contact_id", contactId).eq("organization_id", organizationId).order("created_at", { ascending: false })),
+    rows(table("chatbot_contact_files").select("id, message_id, name, mime_type, storage_path, created_at").eq("contact_id", contactId).eq("organization_id", organizationId).order("created_at", { ascending: false })),
     rowsOrMissing(table("chatbot_stages").select("name, position").eq("organization_id", organizationId).order("position", { ascending: true })),
     latestContracting(organizationId, contactId),
     rowsOrMissing(table("lead_meetings").select("attendee_email, attendees").eq("organization_id", organizationId).eq("lead_id", contactId).order("created_at", { ascending: false }).limit(100)),
@@ -3964,6 +3964,7 @@ export async function chatbotContactProfile(userId: string, contactId: string): 
     const storagePath = cell(row, "storage_path");
     return {
       id: cell(row, "id"),
+      messageId: cell(row, "message_id"),
       name: cell(row, "name"),
       mime: cell(row, "mime_type"),
       createdAt: cell(row, "created_at"),

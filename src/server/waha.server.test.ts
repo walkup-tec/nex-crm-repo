@@ -25,7 +25,9 @@ async function run() {
     const body = JSON.parse(String(init.body ?? "{}"));
     calls.push({ path, method: init.method || "", body });
     if (path === "/api/sessions/" + session && init.method === "GET") {
-      return state ? Response.json({ name: session, status: state }) : new Response(null, { status: 404 });
+      const config = waha.sessionConfig(instance);
+      const webhooks = [{ ...config.webhooks[0], events: ["message", "session.status"] }, { url: "https://other.invalid", events: ["message"] }];
+      return state ? Response.json({ name: session, status: state, config: { ...config, webhooks } }) : new Response(null, { status: 404 });
     }
     if (path === "/api/sessions" && init.method === "POST") {
       assert.equal(body.name, session);
@@ -72,6 +74,28 @@ async function run() {
   const msg = waha.inbound(payload);
   assert.equal(evolutionMessageContent(msg).text, "Olá");
   assert.ok(evolutionQuotedContext(msg));
+  const app = { ...payload, fromMe: true, from: "5511888888888@c.us", to: chatId, source: "app", pushName: "Canal" };
+  const outgoing = waha.inbound(app, "message.any");
+  assert.equal(outgoing?.["pushName"], "");
+  assert.equal(evolutionMessageContent(outgoing).text, "Olá");
+  const outKey = outgoing?.["key"] as Record<string, unknown>;
+  assert.equal(outKey["fromMe"], true);
+  assert.equal(outKey["remoteJid"], phone + "@s.whatsapp.net");
+  assert.equal(waha.inbound({ ...app, source: "api" }, "message.any"), null);
+  assert.equal(waha.inbound({ ...app, to: "status@broadcast" }, "message.any"), null);
+  assert.deepEqual(waha.inbound(payload, "message.any"), msg);
+  assert.equal(evolutionMessageContent(waha.inbound({ ...app, media: { mimetype: "audio/ogg" } }, "message.any")).mediaKind, "audio");
+  assert.equal(waha.sessionConfig(instance).webhooks[0]!.events.includes("message.any"), true);
+  await waha.syncAppMessages(instance);
+  await waha.syncAppMessages(instance);
+  const updates = calls.filter(c => c.method === "PUT");
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0]?.path, "/api/sessions/" + session);
+  const updated = updates[0]?.body["config"] as ReturnType<typeof waha.sessionConfig>;
+  assert.deepEqual(updated.webhooks[0]?.events, ["message.any", "session.status"]);
+  assert.deepEqual(updated.webhooks[1], { url: "https://other.invalid", events: ["message"] });
+  assert.equal(updated.noweb.store.enabled, true);
+  assert.equal(updated.webhooks[0]?.hmac.key, secret);
   assert.equal(waha.inbound({ ...payload, fromMe: true }), null);
   assert.equal(waha.inbound({ ...payload, from: "status@broadcast" }), null);
   assert.equal(evolutionReactionPayload(waha.inbound({ ...payload, reaction: { messageId: "p", text: "👍" } }, "message.reaction"))?.targetId, "p");

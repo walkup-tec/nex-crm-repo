@@ -29,7 +29,7 @@ export function sessionConfig(instance: string) {
   return {
     noweb: { store: { enabled: true, fullSync: false } },
     webhooks: [{
-      url: url.href, events: ["message", "session.status", "message.reaction", "message.edited"],
+      url: url.href, events: ["message.any", "session.status", "message.reaction", "message.edited"],
       hmac: { key: hookKey(session) },
       retries: { policy: "constant", delaySeconds: 3, attempts: 5 },
     }],
@@ -88,6 +88,34 @@ export async function session(instance: string) {
   const info = row(value);
   if (info["name"] !== name || !info["status"]) throw Error("Sessão WAHA inválida.");
   return info;
+}
+
+
+// Sessões criadas antes de message.any continuam com o webhook antigo após o deploy.
+// Atualize apenas a assinatura da NEX, mantendo toda a configuração da sessão.
+const checkedHooks = new Set<string>();
+
+export async function syncAppMessages(instance: string) {
+  const name = sessionName(instance);
+  if (checkedHooks.has(name)) return;
+  const info = await session(instance);
+  if (info?.["status"] !== "WORKING") return;
+  const config = row(info["config"]);
+  const hooks = config["webhooks"];
+  const expected = sessionConfig(instance).webhooks[0]!;
+  if (!Array.isArray(hooks)) return;
+  const index = hooks.findIndex(hook => row(hook)["url"] === expected.url);
+  if (index < 0) return;
+  const hook = row(hooks[index]);
+  const events = hook["events"];
+  if (!Array.isArray(events)) return;
+  if (!events.includes("message.any") && events.includes("message")) {
+    const webhooks = [...hooks];
+    webhooks[index] = { ...hook, hmac: expected.hmac,
+      events: events.map(event => event === "message" ? "message.any" : event) };
+    await api("sessions/" + name, "PUT", { name, config: { ...config, webhooks } }, 20000);
+  }
+  checkedHooks.add(name);
 }
 
 export async function numberInUse(phone: string) {
@@ -194,13 +222,17 @@ export async function send(instance: string, input: Row, timeout = 20000) {
 }
 
 export function inbound(payload: Row, event = "message"): Row | null {
-  const from = str(payload["from"]);
-  const id = str(payload["id"]);
-  if (!id || !/^\d+@(c\.us|s\.whatsapp\.net|lid|g\.us)$/.test(from)) return null;
   const raw = row(payload["_data"]);
+  const fromMe = payload["fromMe"] === true;
+  // A NEX já gravou o envio da API. O nome e o campo "from" são do próprio canal.
+  if (fromMe && payload["source"] === "api" && (event === "message.any" || event === "message")) return null;
+  const rawKey = row(raw["key"]);
+  const peer = fromMe ? str(payload["to"]) || str(rawKey["remoteJid"]) : str(payload["from"]);
+  const id = str(payload["id"]);
+  if (!id || !/^\d+@(c\.us|s\.whatsapp\.net|lid|g\.us)$/.test(peer)) return null;
   const key = {
-    id, fromMe: payload["fromMe"] === true, remoteJid: from.replace("@c.us", "@s.whatsapp.net"),
-    remoteJidAlt: str(row(raw["key"])["remoteJidAlt"]), participant: str(payload["participant"]),
+    id, fromMe, remoteJid: peer.replace("@c.us", "@s.whatsapp.net"),
+    remoteJidAlt: str(rawKey["remoteJidAlt"]), participant: fromMe ? "" : str(payload["participant"]),
   };
   const body = str(payload["body"]);
   if (event === "message.reaction") {
@@ -210,7 +242,7 @@ export function inbound(payload: Row, event = "message"): Row | null {
   if (event === "message.edited") {
     return { key: { ...key, id: str(payload["editedMessageId"]) || id }, type: "MESSAGE_EDIT", editedMessage: { conversation: body } };
   }
-  if (event !== "message" || key.fromMe) return null;
+  if (event !== "message.any" && event !== "message") return null;
   const media = row(payload["media"]);
   const mime = str(media["mimetype"]) || str(payload["mimetype"]);
   const kind = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio" :
@@ -219,7 +251,7 @@ export function inbound(payload: Row, event = "message"): Row | null {
   const contextInfo = reply["id"] ? { stanzaId: reply["id"], quotedMessage: { conversation: str(reply["body"]) } } : undefined;
   const message = kind ? { [kind + "Message"]: { caption: body, mimetype: mime, fileName: str(media["filename"]), contextInfo } }
     : { extendedTextMessage: { text: body, contextInfo } };
-  return { key, message, messageTimestamp: payload["timestamp"], pushName: str(raw["pushName"]) || str(payload["pushName"]), media };
+  return { key, message, messageTimestamp: payload["timestamp"], pushName: fromMe ? "" : str(raw["pushName"]) || str(payload["pushName"]), media };
 }
 
 export async function download(instance: string, id: string, remote: string, raw: unknown) {
@@ -255,5 +287,8 @@ export async function recent(instance: string) {
   const name = sessionName(instance);
   const chats = await api(name + "/chats/overview?limit=20&offset=0");
   if (!Array.isArray(chats)) return [];
-  return chats.map(chat => inbound(row(row(chat)["lastMessage"]))).filter((item): item is Row => !!item);
+  return chats.map(chat => {
+    const last = row(row(chat)["lastMessage"]);
+    return inbound({ ...last, to: last["to"] || row(chat)["id"] }, "message.any");
+  }).filter((item): item is Row => !!item);
 }

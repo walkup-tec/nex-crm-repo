@@ -2231,6 +2231,9 @@ async function refreshStaleAvatars(
 async function importWahaMessages(connection: Record<string, unknown>) {
   const instanceName = cell(connection, "instance_name");
   if (!instanceName || cell(connection, "status") !== "connected") return;
+  await waha.syncAppMessages(instanceName).catch(() => {
+    console.warn("WAHA: falha ao atualizar a assinatura de mensagens do aparelho.");
+  });
   const items = await waha.recent(instanceName);
   const knownLids = rememberLidPhones(items);
   for (const item of items) await storeIncoming(connection, item, knownLids, "import");
@@ -2350,7 +2353,8 @@ async function storeIncoming(connection: Record<string, unknown>, data: unknown,
     return;
   }
   if (evolutionProtocolOnlyMessage(record)) return;
-  if (key["fromMe"] === true) return;
+  const outgoing = key["fromMe"] === true;
+  if (outgoing && source === "import" && !incomingMessageInstant(record["messageTimestamp"])) return;
   const mergedKey = evolutionMessageKey(record, key);
   let phone = incomingPhone(mergedKey, knownLids);
   const lid = evolutionContactIdentity(mergedKey).lid;
@@ -2363,14 +2367,14 @@ async function storeIncoming(connection: Record<string, unknown>, data: unknown,
   const content = evolutionMessageContent(record);
   const text = content.mediaKind ? content.text : evolutionMessageText(record["message"]);
   if (!phone || !externalId || (!text && !content.mediaKind)) return;
-  if (isRatingThanks(text)) return;
+  if (!outgoing && isRatingThanks(text)) return;
   const organizationId = cell(connection, "organization_id");
   const group = whatsappGroupJid(phone);
   const sender = cell(record, "pushName");
   const subject = group ? await lookupGroupSubject(connection, phone) : "";
   const name = group ? subject || whatsappGroupLabel(phone) : sender || phone;
-  const contactId = await contactIdForMessage(organizationId, phone, name, !group || Boolean(subject));
-  const storedText = group ? groupInboundText(sender, text) : text;
+  const contactId = await contactIdForMessage(organizationId, phone, name, !outgoing && (!group || Boolean(subject)));
+  const storedText = group && !outgoing ? groupInboundText(sender, text) : text;
   if (!contactId) return;
   const botsDisabled = await contactBotsDisabled(organizationId, contactId);
   const connectionId = cell(connection, "id");
@@ -2380,7 +2384,7 @@ async function storeIncoming(connection: Record<string, unknown>, data: unknown,
     .eq("contact_id", contactId)
     .maybeSingle();
   let conversationId = cell(existingConversation.data, "id");
-  if (!conversationId) {
+  if (!conversationId && !outgoing) {
     // Adota conversa do mesmo contato em outro canal/órfã (troca de número preserva histórico).
     const legacy = await table("chatbot_conversations")
       .select("id, connection_id")
@@ -2400,7 +2404,7 @@ async function storeIncoming(connection: Record<string, unknown>, data: unknown,
         organization_id: organizationId,
         contact_id: contactId,
         connection_id: connectionId,
-        status: "queue",
+        status: outgoing ? "active" : "queue",
         bot_paused: botsDisabled,
       })
       .select("id")
@@ -2424,7 +2428,7 @@ async function storeIncoming(connection: Record<string, unknown>, data: unknown,
     organization_id: organizationId,
     conversation_id: conversationId,
     text: storedText,
-    direction: "in",
+    direction: outgoing ? "out" : "in",
     status: "sent",
     external_id: externalId,
     ...(createdAt ? { created_at: createdAt } : {}),
@@ -2445,6 +2449,7 @@ async function storeIncoming(connection: Record<string, unknown>, data: unknown,
   }
   let inserted = !saved.error;
   if (saved.error && duplicate(saved.error)) {
+    if (outgoing) return;
     const patch: Record<string, unknown> = { text: storedText };
     if (content.mediaKind) {
       patch.media_kind = content.mediaKind;
@@ -2493,12 +2498,14 @@ async function storeIncoming(connection: Record<string, unknown>, data: unknown,
           contactId,
           messageId,
           remoteJid: whatsappRemoteJid(phone),
-          fromMe: false,
+          fromMe: outgoing,
         }
       : undefined);
     // Persist ASAP so the inbox does not sit on "Carregando" waiting for a late getBase64.
     await Promise.race([warm, new Promise<void>((resolve) => setTimeout(resolve, 8_000))]);
   }
+  // Envios do aparelho não iniciam fluxos, avaliações ou notificações de entrada.
+  if (outgoing) return;
   const action = inboundBotAction({ inserted, source });
   console.log(JSON.stringify({ source: "nex.chatbot", ingest: source, instance: cell(connection, "instance_name"), externalId, conversationId, direction: "in", action }));
   if (action === "store") return;

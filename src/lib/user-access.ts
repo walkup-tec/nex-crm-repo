@@ -34,10 +34,11 @@ export type MetaConnectionProblem = {
 };
 
 export function metaConnectionBroken(
-  row: { status?: string | null; lastError?: string | null; expiresAt?: string | null },
+  row: { status?: string | null; connectedAt?: string | null; lastError?: string | null; expiresAt?: string | null },
   now = Date.now(),
 ) {
-  if (!row.status || row.status === "missing" || row.status === "disconnected") return false;
+  if (!row.status || row.status === "missing") return false;
+  if (row.status === "disconnected") return Boolean(row.connectedAt);
   if (row.status === "error" || Boolean(row.lastError?.trim())) return true;
   const expires = row.expiresAt ? Date.parse(row.expiresAt) : Number.NaN;
   return Number.isFinite(expires) && expires < now;

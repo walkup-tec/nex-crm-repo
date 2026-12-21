@@ -1,3 +1,4 @@
+import { startMetaConnectionMonitor } from "./server/meta.server";
 import { startBillingNoticeRunner } from "./server/billing-notices.server";
 import { startChatbotReturnRunner } from "./server/chatbot.server";
 import { runMetaBalanceProbe } from "./server/meta-balance-probe.server";
@@ -105,6 +106,7 @@ const metaBalanceProbeOnly = process.argv.includes("--meta-balance-probe");
 const transactionsDiagnoseOnly = process.argv.includes("--meta-transactions-diagnose");
 
 if (!metaBalanceProbeOnly && !transactionsDiagnoseOnly) {
+  startMetaConnectionMonitor();
   try {
     startBillingNoticeRunner();
   } catch (error) {

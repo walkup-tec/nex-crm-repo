@@ -253,7 +253,7 @@ export function LowBalanceBell({
               {connectionProblems.map((item) => (
                 <div key={item.organizationId}>
                   <p className="text-sm font-semibold">{item.name}</p>
-                  <p className="text-xs text-muted-foreground">A conexão com a Meta expirou.</p>
+                  <p className="text-xs text-muted-foreground">Verifique a conexão e as permissões da conta Meta.</p>
                 </div>
               ))}
             </div>

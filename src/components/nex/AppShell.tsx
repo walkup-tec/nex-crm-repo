@@ -10,7 +10,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { LowBalanceBell } from "./LowBalanceAlert";
 import { WhatsAppChannelStatus } from "./WhatsAppChannelStatus";
 import { useLowBalance } from "./use-low-balance";
-import { useMetaConnectionProblems } from "./use-meta-connection-problems";
+import { MetaProblemsContext, useMetaConnectionProblems } from "./use-meta-connection-problems";
 import { OverdueAccess } from "./OverdueAccess";
 import { RequestMeetingButton } from "./RequestMeetingButton";
 import { clientUserCanSee, noClientPermissions } from "@/lib/client-permissions";
@@ -278,7 +278,8 @@ export function AppShell({
   const requestMeeting = !master && !onDemoNavigate && session?.requestMeeting === true;
   const balanceAlert = useLowBalance(live && !master && !onDemoNavigate && (!restricted || restricted.balance || restricted.credit));
   const lowBalance = balanceAlert.low;
-  const connectionProblems = useMetaConnectionProblems(master && !onDemoNavigate);
+  const liveProblems = useMetaConnectionProblems(master && !onDemoNavigate);
+  const connectionProblems = liveProblems ?? [];
   const metaProblem = connectionProblems.length > 0;
   const [showCareer, setShowCareer] = useState(false);
 
@@ -432,7 +433,7 @@ export function AppShell({
               </div>
             )}
           </div>
-          {children}
+          <MetaProblemsContext.Provider value={liveProblems}>{children}</MetaProblemsContext.Provider>
         </main>
       </div>
     </div>

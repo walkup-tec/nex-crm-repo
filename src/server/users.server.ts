@@ -232,7 +232,7 @@ async function organizationsWithPortfolio() {
 }
 
 async function connectionRows() {
-  const { data, error } = await supabaseAdmin.from("meta_connections").select("organization_id, status, last_error, token_expires_at");
+  const { data, error } = await supabaseAdmin.from("meta_connections").select("organization_id, status, last_error, token_expires_at, connected_at");
   if (error) {
     if (/meta_connections|token_expires_at|last_error/i.test(error.message)) return [];
     fail(error.message);
@@ -244,7 +244,7 @@ function brokenOrganizationIds(rows: Awaited<ReturnType<typeof connectionRows>>,
   const ids = new Set<string>();
   for (const row of rows) {
     if (!row.organization_id) continue;
-    if (metaConnectionBroken({ status: row.status, lastError: row.last_error, expiresAt: row.token_expires_at }, now)) ids.add(row.organization_id);
+    if (metaConnectionBroken({ status: row.status, connectedAt: row.connected_at, lastError: row.last_error, expiresAt: row.token_expires_at }, now)) ids.add(row.organization_id);
   }
   return ids;
 }

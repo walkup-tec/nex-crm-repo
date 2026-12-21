@@ -1,6 +1,7 @@
 import { useRouteContext } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Check, CircleAlert, Plus, Search } from "lucide-react";
+import { MetaProblemsContext } from "./use-meta-connection-problems";
 import { AppShell } from "@/components/nex/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -313,7 +314,7 @@ export function UsersAdmin() {
                       {role === "master" && <TableCell>{user.ownerName ?? "—"}</TableCell>}
                       {role === "master" && (
                         <TableCell>
-                          {user.role === "master" || !user.adsMeta ? "—" : <MetaAccountMark linked={user.metaLinked} problem={user.metaProblem} />}
+                          {user.role === "master" || !user.adsMeta ? "—" : <MetaAccountMark user={user} />}
                         </TableCell>
                       )}
                       <TableCell>
@@ -344,7 +345,7 @@ export function UsersAdmin() {
                   {role === "master" && user.role !== "master" && user.adsMeta && (
                     <p className="mt-2 flex items-center gap-2 text-sm">
                       Conta META
-                      <MetaAccountMark linked={user.metaLinked} problem={user.metaProblem} />
+                      <MetaAccountMark user={user} />
                     </p>
                   )}
                   {permissionSummary(user) && <p className="mt-1 text-xs text-muted-foreground">{permissionSummary(user)}</p>}
@@ -405,7 +406,10 @@ export function UsersAdmin() {
   );
 }
 
-function MetaAccountMark({ linked, problem }: { linked: boolean; problem: boolean }) {
+function MetaAccountMark({ user }: { user: ListedUser }) {
+  const problems = useContext(MetaProblemsContext);
+  const linked = user.metaLinked;
+  const problem = problems?.some((item) => item.organizationId === user.organizationId) ?? user.metaProblem;
   if (problem) {
     return (
       <span className="relative inline-flex size-4 items-center justify-center text-warning" title="Conexão com a Meta com problema">

@@ -15,6 +15,7 @@ assert.equal(metaConnectionBroken({ status: "error", expiresAt: "2026-10-23T18:0
 assert.equal(metaConnectionBroken({ status: "connected", lastError: "A conexão com a Meta expirou." }, now), true);
 assert.equal(metaConnectionBroken({ status: "connected", expiresAt: "2026-10-23T10:00:00.000Z" }, now), true);
 assert.equal(metaConnectionBroken({ status: "disconnected", lastError: "A conexão com a Meta expirou." }, now), false);
+assert.equal(metaConnectionBroken({ status: "disconnected", connectedAt: "2026-10-22T10:00:00Z" }, now), true);
 assert.equal(metaConnectionBroken({ status: "missing" }, now), false);
 assert.deepEqual(adsConnectionSections({ adsMeta: true, adsGoogle: false }), { meta: true, google: false });
 assert.deepEqual(adsConnectionSections({ adsMeta: false, adsGoogle: true }), { meta: false, google: true });

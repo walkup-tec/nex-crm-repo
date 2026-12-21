@@ -41,7 +41,7 @@ export type { MetaAccountView, MetaConnectionView };
 
 const SCOPES = ["ads_read", "business_management"];
 
-type GraphError = { code?: number; error_subcode?: number; type?: string; message?: string };
+type GraphError = { is_transient?: boolean; code?: number; error_subcode?: number; type?: string; message?: string };
 type GraphAccount = {
   id?: string;
   name?: string;
@@ -162,6 +162,8 @@ type GraphBody = {
   paging?: { next?: string };
 };
 
+class MetaAccessError extends Error {}
+
 async function graphFetch(url: URL): Promise<GraphBody> {
   let response: Response;
   try {
@@ -171,7 +173,16 @@ async function graphFetch(url: URL): Promise<GraphBody> {
     fail("Não foi possível falar com a Meta. Tente de novo.");
   }
   const body = (await response.json().catch(() => ({}))) as GraphBody;
-  if (!response.ok || body.error) fail(publicMetaError(body.error, response.status));
+  if (!response.ok || body.error) {
+    const message = publicMetaError(body.error, response.status);
+    const code = body.error?.code;
+    if (response.status < 500 && response.status !== 429 && !body.error?.is_transient) {
+      if (code === 190 || code === 10 || code === 200 || code === 294) throw new MetaAccessError(message);
+      if (code === 100 && body.error?.error_subcode === 33)
+        throw new MetaAccessError("A conta de anúncio não está acessível. Verifique as permissões na Meta.");
+    }
+    fail(message);
+  }
   return body;
 }
 
@@ -664,23 +675,18 @@ async function exchangeCode(code: string) {
   extended.searchParams.set("client_id", config.appId);
   extended.searchParams.set("client_secret", config.appSecret);
   extended.searchParams.set("fb_exchange_token", shortLived.access_token);
-  try {
-    const longLived = await graphFetch(extended);
-    if (longLived.access_token) {
-      return {
-        token: longLived.access_token,
-        expiresIn: longLived.expires_in,
-        version: config.version,
-      };
+  // Uma falha temporária na troca não deve substituir uma conexão duradoura por uma curta.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const longLived = await graphFetch(extended);
+      if (longLived.access_token) {
+        return { token: longLived.access_token, expiresIn: longLived.expires_in, version: config.version };
+      }
+    } catch (error) {
+      if (error instanceof MetaAccessError) throw error;
     }
-  } catch (error) {
-    console.error("meta_extend", error instanceof Error ? error.name : "error");
   }
-  return {
-    token: shortLived.access_token,
-    expiresIn: shortLived.expires_in,
-    version: config.version,
-  };
+  fail("Não foi possível obter uma conexão duradoura com a Meta. Tente conectar novamente.");
 }
 
 export async function completeMetaOAuth(
@@ -715,6 +721,7 @@ export async function completeMetaOAuth(
 
   const exchanged = await exchangeCode(input.code);
   const me = await graphGet(exchanged.version, "/me", exchanged.token, { fields: "id" });
+  await graphGet(exchanged.version, "/me/businesses", exchanged.token, { fields: "id", limit: "1" });
   const now = new Date().toISOString();
   const expiresAt = exchanged.expiresIn
     ? new Date(Date.now() + exchanged.expiresIn * 1000).toISOString()
@@ -734,21 +741,65 @@ export async function completeMetaOAuth(
     .from("meta_connections")
     .upsert(payload, { onConflict: "organization_id" });
   if (saveError) schemaFail(saveError.message);
-  await proveMetaToken(row.organization_id, exchanged.version, exchanged.token);
   return { organizationId: row.organization_id, purpose: "connect" as const };
 }
 
-async function proveMetaToken(organizationId: string, version: string, token: string) {
-  try {
-    await graphGet(version, "/me/businesses", token, { fields: "id", limit: "1" });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "A conexão com a Meta expirou. Conecte novamente.";
-    await supabaseAdmin
-      .from("meta_connections")
-      .update({ status: "error", last_error: message, updated_at: new Date().toISOString() })
-      .eq("organization_id", organizationId);
-    throw error;
+// A consulta é independente do modal e não altera a conta selecionada nem a credencial.
+export async function checkMetaConnections() {
+  const { data, error } = await supabaseAdmin.from("meta_connections")
+    .select("id, organization_id, updated_at, status, last_error, token_expires_at, access_token_encrypted")
+    .in("status", ["connected", "error"]);
+  if (error) schemaFail(error.message);
+  const queue = [...(data ?? [])];
+  async function worker() {
+    for (let row = queue.pop(); row; row = queue.pop()) {
+      let problem: string | null = null;
+      try {
+        if (!row.access_token_encrypted || (row.token_expires_at && Date.parse(row.token_expires_at) <= Date.now())) {
+          problem = "A conexão com a Meta expirou. Conecte novamente.";
+        } else {
+          const token = decryptToken(row.access_token_encrypted);
+          const account = await selectedAccount(row.organization_id);
+          const digits = account?.external_account_id.replace(/^act_/i, "");
+          const version = graphVersion();
+          const businesses = await graphGet(version, "/me/businesses", token, { fields: "id", limit: "1" });
+          if (!Array.isArray(businesses.data)) continue;
+          if (digits && /^\d+$/.test(digits)) {
+            const result = await graphGet(version, "/act_" + digits, token, { fields: "id" });
+            if (result.id?.replace(/^act_/i, "") !== digits) continue;
+          }
+        }
+      } catch (err) {
+        // Rede, limite de consultas e indisponibilidade não comprovam revogação.
+        if (!(err instanceof MetaAccessError)) continue;
+        problem = err.message;
+      }
+      const status = problem ? "error" : "connected";
+      if (row.status === status && row.last_error === problem) continue;
+      // Ignore resultados anteriores a uma reconexão ou desconexão concorrente.
+      const saved = await supabaseAdmin.from("meta_connections")
+        .update({ status, last_error: problem, updated_at: new Date().toISOString() })
+        .eq("id", row.id).eq("organization_id", row.organization_id).eq("updated_at", row.updated_at);
+      if (saved.error) console.error("meta_connection_check", saved.error.code);
+    }
   }
+  await Promise.all([worker(), worker(), worker()]);
+}
+
+let monitoring = false;
+export function startMetaConnectionMonitor() {
+  if (monitoring) return;
+  monitoring = true;
+  const tick = async () => {
+    try {
+      await checkMetaConnections();
+    } catch {
+      console.error("meta_connection_check_failed");
+    } finally {
+      setTimeout(tick, 5 * 60_000).unref();
+    }
+  };
+  void tick();
 }
 
 export async function getMetaConnection(

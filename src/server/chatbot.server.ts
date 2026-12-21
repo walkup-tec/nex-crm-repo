@@ -1,6 +1,6 @@
 import { agendaEmailList, mmsMasterAutomation } from "@/lib/google-calendar";
 import { applyMask, documentDigits, rgDigits } from "@/lib/masks";
-import { evolutionRuntime } from "@/server/evo.server";
+import * as waha from "@/server/waha.server";
 import { createOrganizationAttendant } from "@/server/users.server";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { chatbotMediaBucket as mediaBucket, chatbotMediaMimeTypes as mediaMimeTypes } from "@/lib/chatbot-media";
@@ -8,12 +8,12 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { cepMask, cnpjMask, contractingAddressLine, contractingButtonText, contractingFormUrl, cpfMask } from "@/lib/contracting";
 import { keepsAccessWithoutPayment } from "@/lib/finance-access";
-import { isGhostButtonResponse, whatsappNumber } from "@/lib/low-balance";
+import { whatsappNumber } from "@/lib/low-balance";
 import type { Json } from "@/integrations/supabase/types";
 import { chatbotMenuAllowed, chatbotMenusFromStorage, explicitChatbotMenus, type ChatbotMenuKey, type ChatbotMenuMap } from "@/lib/chatbot-menus";
 import { chatbotProfilesFromStorage, type ChatbotProfiles } from "@/lib/chatbot-profiles";
 import { autoFlowChannelConflict, businessHours, chooseFlow, defaultBusinessHours, fillFlowVariables, flowConnectionIds, flowLaunch, flowMatchesConnection, flowMedia,
-  flowMenuButtonText, flowMenuOptions, flowsForConnection, flowSourceHandle, inboundFlowRun, manualFlowNotice, outsideBusinessHours, previewFlowTurns, startInboundFlow, stepFlow, type BusinessHours, type CrmSaveField, type FlowAction, type FlowMedia, type FlowMenuOption, type FlowRun, type SavedFlow } from "@/lib/chatbot-flow";
+  flowMenuOptions, flowsForConnection, flowSourceHandle, inboundFlowRun, manualFlowNotice, outsideBusinessHours, previewFlowTurns, startInboundFlow, stepFlow, type BusinessHours, type CrmSaveField, type FlowAction, type FlowMedia, type FlowMenuOption, type FlowRun, type SavedFlow } from "@/lib/chatbot-flow";
 import { attendantChannelScope, teamChannelsAfterRemoval } from "@/lib/chatbot-teams";
 import {
   attendancePhone,
@@ -25,10 +25,7 @@ import {
   keepAttendanceBotsPaused,
   finishAttendanceGate,
   finishAsksRating,
-  shouldSyncEvolution,
   queueByKey,
-  acceptsInboundMessageEvent,
-  acceptsInboundReactionEvent,
   applyMessageReaction,
   evolutionQuotedContext,
   evolutionReactionPayload,
@@ -38,46 +35,28 @@ import {
   inboundBotAction,
   flowClaimAllowsSend,
   freshRunBlocksResend,
-  evolutionConnectionStatus,
   evolutionInactiveMessage,
-  evolutionQrConnectPlan,
-  evolutionReportedStatus,
-  evolutionInstanceClosed,
-  evolutionInstanceNameOf,
-  evolutionNumberInUse,
   evolutionContactIdentity,
   flowSendAddresses,
   evolutionMessageKey,
-  evolutionResolvedPhone,
   incomingMessageInstant,
   evolutionConversationPhone,
-  evolutionGroupSubject,
   groupInboundText,
   learnLidPhones,
   sameChatbotContact,
   whatsappGroupJid,
   whatsappGroupLabel,
-  evolutionIncomingMessages,
   evolutionEditedMessage,
   evolutionProtocolOnlyMessage,
-  evolutionMediaFetchMessage,
   evolutionMediaFile,
   evolutionMessageContent,
   evolutionMessageText,
-  acceptsInboundEditedEvent,
   evolutionProfileNumber,
-  evolutionProfilePictureUrl,
-  evolutionQrImage,
-  evolutionSameOwnerInstance,
   evolutionContactAvatar,
   inboxContactNames,
   inboxContactTags,
   preferredWhatsappPhone,
   sameWhatsappAccount,
-  whatsappDeviceRemoved,
-  whatsappDeviceRemovedMessage,
-  evolutionWebhookEvents,
-  evolutionWebhookPathUrl,
   whatsappJidPhone,
   artesFileNames,
   artesMime,
@@ -91,7 +70,6 @@ import {
   tagGrantedBySuccess,
   propostaFileName,
   propostaMessages,
-  whatsappCadastroButton,
   composerMediaFile,
   whatsappDocumentPayload,
   whatsappImagePayload,
@@ -309,36 +287,10 @@ function attendantMenus(value: unknown) {
   return menus;
 }
 
-async function evo(path: string, method: "GET" | "POST" | "PUT" | "DELETE", payload?: unknown, timeoutMs = 20000) {
-  const { base, key } = evolutionRuntime();
-  if (!base || !key) fail("A Evolution API ainda não está configurada no servidor.");
-  const init: RequestInit = {
-    method,
-    headers: { "content-type": "application/json", apikey: key },
-    signal: AbortSignal.timeout(timeoutMs),
-  };
-  if (payload !== undefined) init.body = JSON.stringify(payload);
-  const response = await fetch(`${base}${path}`, init);
-  const raw = await response.text();
-  let body: unknown = null;
-  if (raw) {
-    try {
-      body = JSON.parse(raw) as unknown;
-    } catch {
-      body = raw;
-    }
-  }
-  if (!response.ok) {
-    console.error("chatbot_evo", response.status);
-    fail("A Evolution API não concluiu a operação.");
-  }
-  return body;
-}
-
 async function applyWhatsappName(instanceName: string, name: string) {
   const clean = name.trim();
   if (clean.length < 2) return;
-  await evo(`/chat/updateProfileName/${encodeURIComponent(instanceName)}`, "POST", { name: clean }).catch(() => null);
+  await waha.profileName(instanceName, clean).catch(() => null);
 }
 
 /** Atualizar nome logo no pareamento derruba a sessão Baileys com frequência. */
@@ -358,110 +310,6 @@ function scheduleWhatsappName(instanceName: string, name: string) {
   );
 }
 
-async function applyEvolutionStabilitySettings(instanceName: string) {
-  if (!instanceName) return;
-  await evo(
-    `/settings/set/${encodeURIComponent(instanceName)}`,
-    "POST",
-    {
-      rejectCall: true,
-      msgCall: "Não posso atender ligações neste número.",
-      groupsIgnore: false,
-      alwaysOnline: true,
-      readMessages: false,
-      syncFullHistory: false,
-      readStatus: false,
-    },
-    8000,
-  ).catch(() => null);
-}
-
-function webhookUrl() {
-  const { key } = evolutionRuntime();
-  return evolutionWebhookPathUrl(key);
-}
-
-function webhookBody() {
-  const { key } = evolutionRuntime();
-  return {
-    webhook: {
-      enabled: true,
-      url: webhookUrl(),
-      byEvents: false,
-      // Include media bytes in MESSAGES_UPSERT so the inbox can show them without a late getBase64 round-trip.
-      base64: true,
-      headers: { apikey: key, authorization: `Bearer ${key}` },
-      events: [...evolutionWebhookEvents],
-    },
-  };
-}
-
-const webhookSynced = new Set<string>();
-
-async function ensureWebhook(instanceName: string, force = false) {
-  if (!instanceName) return;
-  if (!force && webhookSynced.has(instanceName)) return;
-  webhookSynced.add(instanceName);
-  try {
-    await evo(`/webhook/set/${encodeURIComponent(instanceName)}`, "POST", webhookBody());
-  } catch (error) {
-    // Older Evolution builds reject MESSAGES_EDITED — retry without it so the inbox keeps receiving upserts.
-    try {
-      const body = webhookBody();
-      body.webhook.events = evolutionWebhookEvents.filter((event) => event !== "MESSAGES_EDITED");
-      await evo(`/webhook/set/${encodeURIComponent(instanceName)}`, "POST", body);
-    } catch (retryError) {
-      webhookSynced.delete(instanceName);
-      console.error(
-        "nex.chatbot.webhook_set_failed",
-        instanceName,
-        retryError instanceof Error ? retryError.message : error instanceof Error ? error.message : "failed",
-      );
-    }
-  }
-}
-
-function scheduleWebhookSync(connections: Record<string, unknown>[]) {
-  for (const row of connections) {
-    if (cell(row, "status") !== "connected") continue;
-    const instanceName = cell(row, "instance_name");
-    if (!instanceName || webhookSynced.has(instanceName)) continue;
-    void ensureWebhook(instanceName);
-  }
-}
-
-async function findEvolutionInstance(instanceName: string) {
-  const listed = await evo("/instance/fetchInstances", "GET", undefined, 8000).catch(() => null);
-  if (!Array.isArray(listed)) return null;
-  const found = listed.find(
-    (item) => item && typeof item === "object" && evolutionInstanceNameOf(item as Record<string, unknown>) === instanceName,
-  );
-  return found && typeof found === "object" ? (found as Record<string, unknown>) : null;
-}
-
-async function whatsappAlreadyRegistered(phone: string) {
-  const listed = await evo("/instance/fetchInstances", "GET", undefined, 8000).catch(() => null);
-  return evolutionNumberInUse(listed, phone);
-}
-
-function connectionStatusReason(payload: Record<string, unknown>) {
-  const data = payload["data"];
-  if (data && typeof data === "object") {
-    const reason = (data as Record<string, unknown>)["statusReason"];
-    if (reason != null && reason !== "") return reason;
-  }
-  return payload["statusReason"];
-}
-
-function sameSecret(left: string, right: string) {
-  const a = new TextEncoder().encode(left);
-  const b = new TextEncoder().encode(right);
-  if (a.length !== b.length || a.length === 0) return false;
-  let diff = 0;
-  for (let index = 0; index < a.length; index += 1) diff |= (a[index] ?? 0) ^ (b[index] ?? 0);
-  return diff === 0;
-}
-
 function cell(row: Record<string, unknown> | null | undefined, key: string) {
   const value = row?.[key];
   return value == null ? "" : String(value);
@@ -471,14 +319,14 @@ function duplicate(error: DbError | null) {
   return Boolean(error && (error.code === "23505" || /duplicate key/i.test(error.message)));
 }
 
-const evolutionSyncAt = new Map<string, number>();
+const wahaSyncAt = new Map<string, number>();
 
-function scheduleEvolutionImport(organizationId: string, connectionRows: Record<string, unknown>[]) {
+function scheduleWahaImport(organizationId: string, connectionRows: Record<string, unknown>[]) {
   const now = Date.now();
-  const last = evolutionSyncAt.get(organizationId) ?? 0;
-  if (!shouldSyncEvolution(last, now)) return;
-  evolutionSyncAt.set(organizationId, now);
-  void Promise.all(connectionRows.map((row) => importEvolutionMessages(row).catch(() => null)));
+  const last = wahaSyncAt.get(organizationId) ?? 0;
+  if (now - last < 60000) return;
+  wahaSyncAt.set(organizationId, now);
+  void Promise.all(connectionRows.map((row) => importWahaMessages(row).catch(() => null)));
 }
 
 export async function chatbotSnapshot(userId: string): Promise<ChatbotSnapshot> {
@@ -486,8 +334,7 @@ export async function chatbotSnapshot(userId: string): Promise<ChatbotSnapshot> 
   const connectionRows = await rows(
     table("chatbot_connections").select("*").eq("organization_id", organizationId).order("created_at", { ascending: true }),
   );
-  scheduleWebhookSync(connectionRows);
-  scheduleEvolutionImport(organizationId, connectionRows);
+  scheduleWahaImport(organizationId, connectionRows);
   const [contactRows, conversationRows, messageRows] = await Promise.all([
     rows(table("chatbot_contacts").select("*").eq("organization_id", organizationId).order("name", { ascending: true })),
     rows(table("chatbot_conversations").select("*").eq("organization_id", organizationId).order("updated_at", { ascending: false })),
@@ -709,24 +556,6 @@ export async function listChatbotConversationMessages(
   };
 }
 
-async function purgeClosedEvolutionNumber(phone: string) {
-  const listed = await evo("/instance/fetchInstances", "GET", undefined, 8000).catch(() => null);
-  if (!Array.isArray(listed)) return;
-  for (const item of listed) {
-    if (!item || typeof item !== "object") continue;
-    const record = item as Record<string, unknown>;
-    const number = typeof record["number"] === "string" ? record["number"] : "";
-    const owner = typeof record["ownerJid"] === "string" ? record["ownerJid"] : "";
-    if (!sameWhatsappAccount(phone, number) && !sameWhatsappAccount(phone, owner)) continue;
-    if (!evolutionInstanceClosed(record)) continue;
-    const instanceName = evolutionInstanceNameOf(record);
-    if (!instanceName) continue;
-    await removeEvolutionInstance(instanceName).catch((error) => {
-      console.error("purge_closed_evolution", instanceName, error instanceof Error ? error.message : "failed");
-    });
-  }
-}
-
 export async function createChatbotConnection(userId: string, name: string, phone: string) {
   const clean = name.trim();
   if (clean.length < 2) fail("Informe o nome de atendimento.");
@@ -751,9 +580,7 @@ export async function createChatbotConnection(userId: string, name: string, phon
         .eq("id", connectionId)
         .eq("organization_id", organizationId);
     }
-    // Instância close órfã com o mesmo número impede o connect; limpa antes do QR.
-    await purgeClosedEvolutionNumber(number);
-    const qr = await openConnectionQr(instanceName, number);
+    const qr = await waha.openQr(instanceName);
     if (!qr) fail("A API do WhatsApp não entregou o QR Code. Tente de novo no card existente.");
     await table("chatbot_connections")
       .update({ status: "qr", last_error: "", updated_at: new Date().toISOString() })
@@ -761,33 +588,11 @@ export async function createChatbotConnection(userId: string, name: string, phon
       .eq("organization_id", organizationId);
     return { id: connectionId, qrCode: qr };
   }
-  // Instância fechada órfã na Evolution (delete anterior não limpou) não pode impedir reconectar.
-  if (await whatsappAlreadyRegistered(number)) {
-    await purgeClosedEvolutionNumber(number);
-  }
-  if (await whatsappAlreadyRegistered(number)) {
+  if (await waha.numberInUse(number)) {
     fail("Esse número ainda está ativo em outra instância da API WhatsApp. Desconecte lá antes de conectar aqui.");
   }
   const instanceName = chatbotInstanceName(organizationId);
-  await evo(
-    "/instance/create",
-    "POST",
-    {
-      instanceName,
-      qrcode: true,
-      integration: "WHATSAPP-BAILEYS",
-      number,
-    },
-    15000,
-  );
-  const [, webhookReady, connectBody] = await Promise.all([
-    applyEvolutionStabilitySettings(instanceName),
-    evo(`/webhook/set/${encodeURIComponent(instanceName)}`, "POST", webhookBody(), 8000)
-      .then(() => true)
-      .catch(() => false),
-    evo(`/instance/connect/${encodeURIComponent(instanceName)}`, "GET", undefined, 12000).catch(() => null),
-  ]);
-  const qr = evolutionQrImage(connectBody);
+  const qr = await waha.openQr(instanceName);
   const inserted = await table("chatbot_connections")
     .insert({
       organization_id: organizationId,
@@ -795,7 +600,7 @@ export async function createChatbotConnection(userId: string, name: string, phon
       display_name: clean,
       phone: number,
       status: qr ? "qr" : "waiting",
-      last_error: webhookReady ? "" : "O número foi criado, mas o recebimento de mensagens ainda não foi confirmado.",
+      last_error: "",
     })
     .select("*")
     .maybeSingle();
@@ -806,97 +611,17 @@ export async function createChatbotConnection(userId: string, name: string, phon
   return { id: connectionId, qrCode: qr };
 }
 
-async function readEvolutionConnection(instanceName: string) {
-  try {
-    const state = readState(
-      await evo(`/instance/connectionState/${encodeURIComponent(instanceName)}`, "GET", undefined, 6000),
-    );
-    if (state) return { known: true, record: { connectionStatus: state } as Record<string, unknown>, state };
-  } catch {
-    /* fallback below */
-  }
-  let listed: unknown = null;
-  try {
-    listed = await evo("/instance/fetchInstances", "GET", undefined, 8000);
-  } catch {
-    return { known: false, record: null as Record<string, unknown> | null, state: "" };
-  }
-  if (!Array.isArray(listed)) return { known: false, record: null, state: "" };
-  const found = listed.find(
-    (item) => item && typeof item === "object" && evolutionInstanceNameOf(item as Record<string, unknown>) === instanceName,
-  );
-  const record = found && typeof found === "object" ? (found as Record<string, unknown>) : null;
-  if (!record) return { known: true, record: null, state: "" };
-  return { known: true, record, state: cell(record, "connectionStatus") };
-}
-
-async function openConnectionQr(instanceName: string, phone: string) {
-  const number = attendancePhone(phone);
-  const live = await readEvolutionConnection(instanceName);
-  const listed = live.record ? live.record : await findEvolutionInstance(instanceName);
-  const instancePresent = Boolean(listed) || Boolean(live.state.trim());
-  const plan = evolutionQrConnectPlan({
-    instancePresent,
-    state: live.state,
-  });
-
-  if (plan === "already_open") {
-    void ensureWebhook(instanceName);
-    return "";
-  }
-
-  if (plan === "create_then_connect") {
-    await evo(
-      "/instance/create",
-      "POST",
-      {
-        instanceName,
-        qrcode: true,
-        integration: "WHATSAPP-BAILEYS",
-        ...(number ? { number } : {}),
-      },
-      8000,
-    ).catch(() => null);
-  }
-
-  await applyEvolutionStabilitySettings(instanceName);
-  void ensureWebhook(instanceName, true);
-
-  const connectPath = number
-    ? `/instance/connect/${encodeURIComponent(instanceName)}?number=${encodeURIComponent(number)}`
-    : `/instance/connect/${encodeURIComponent(instanceName)}`;
-
-  let connected = await evo(connectPath, "GET", undefined, 12000).catch(() => null);
-  let qr = evolutionQrImage(connected);
-  if (qr) return qr;
-
-  // Segunda tentativa sem recriar: restart leve + connect.
-  await evo(`/instance/restart/${encodeURIComponent(instanceName)}`, "PUT", undefined, 8000).catch(async () => {
-    await evo(`/instance/restart/${encodeURIComponent(instanceName)}`, "POST", undefined, 8000).catch(() => null);
-  });
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  connected = await evo(connectPath, "GET", undefined, 12000).catch(() => null);
-  return evolutionQrImage(connected);
-}
-
 export async function refreshChatbotConnection(userId: string, connectionId: string, withQr = false, phone = "") {
-  const { organizationId } = await membership(userId, "connection");
+  const { organizationId, admin } = await membership(userId, "connection");
+  if (withQr && !admin) fail("Somente o administrador da empresa pode conectar um WhatsApp.");
   const current = await ownedConnection(organizationId, connectionId, phone);
   const instanceName = cell(current, "instance_name");
   const savedId = cell(current, "id");
   const previous = cell(current, "status");
 
   if (withQr) {
-    const qrCode = await openConnectionQr(instanceName, cell(current, "phone"));
-    let state = "";
-    try {
-      state = readState(
-        await evo(`/instance/connectionState/${encodeURIComponent(instanceName)}`, "GET", undefined, 4000),
-      );
-    } catch {
-      state = "";
-    }
-    if (evolutionConnectionStatus(state) === "connected") {
+    const qrCode = await waha.openQr(instanceName);
+    if (!qrCode && (await waha.session(instanceName))?.["status"] === "WORKING") {
       if (previous !== "connected") scheduleWhatsappName(instanceName, cell(current, "display_name"));
       const updated = await table("chatbot_connections")
         .update({ status: "connected", last_error: "", updated_at: new Date().toISOString() })
@@ -918,28 +643,10 @@ export async function refreshChatbotConnection(userId: string, connectionId: str
     return { status: "qr" as const, qrCode, error: "" };
   }
 
-  const live = await readEvolutionConnection(instanceName);
-  if (!live.known) fail("A Evolution API não concluiu a operação.");
-  const removed =
-    Boolean(live.record) &&
-    (live.state === "close" || cell(live.record, "connectionStatus") === "close") &&
-    whatsappDeviceRemoved(live.record?.["disconnectionReasonCode"]);
-  let qrCode = "";
-  if (live.record) void ensureWebhook(instanceName);
-  const next = evolutionReportedStatus({
-    state: live.state,
-    instancePresent: Boolean(live.record),
-    removed,
-    qrReady: false,
-  });
-  const lastError =
-    next === "connected" || next === "qr"
-      ? ""
-      : removed
-        ? whatsappDeviceRemovedMessage
-        : next === "disconnected"
-          ? evolutionInactiveMessage
-          : cell(current, "last_error");
+  const live = await waha.session(instanceName);
+  const next: ChatbotConnectionStatus = live ? waha.status(live["status"]) : "disconnected";
+  const qrCode = "";
+  const lastError = next === "disconnected" ? evolutionInactiveMessage : "";
   if (next === "connected" && previous !== "connected") {
     scheduleWhatsappName(instanceName, cell(current, "display_name"));
   }
@@ -950,7 +657,7 @@ export async function refreshChatbotConnection(userId: string, connectionId: str
     .select("*")
     .maybeSingle();
   if (updated.error) fail(schemaMessage(updated.error.message));
-  return { status: next, qrCode, error: lastError };
+  return { status: next, qrCode, error: lastError } as const;
 }
 
 export async function listChatbotChannels(userId: string) {
@@ -1189,40 +896,11 @@ export async function deleteChatbotConnection(userId: string, connectionId: stri
   if (!admin) fail("Somente o administrador da empresa pode excluir um WhatsApp.");
   const current = await ownedConnection(organizationId, connectionId);
   const instanceName = cell(current, "instance_name");
-  // Deixa órfãs (não move para outro canal). Ao reconectar, o create readota essas conversas.
+  await waha.remove(instanceName);
   await reassignConversationsFromConnection(organizationId, connectionId, null);
   await releaseTeamsFromChannel(organizationId, connectionId);
-  // Limpa Evolution antes do delete no banco para não deixar número “fantasma” bloqueando reconectar.
-  try {
-    await removeEvolutionInstance(instanceName);
-  } catch (error) {
-    console.error("connection_evolution_delete", error instanceof Error ? error.message : "failed");
-    // Ainda remove o card; create/purgeClosedEvolutionNumber cobre órfão fechado.
-  }
   await done(table("chatbot_connections").delete().eq("id", connectionId).eq("organization_id", organizationId));
   await reconcileFlowChannels(organizationId);
-}
-
-async function evolutionDeleteAccepted(instanceName: string) {
-  try {
-    await evo(`/instance/delete/${encodeURIComponent(instanceName)}`, "DELETE", undefined, 8000);
-  } catch {
-    /* verify below */
-  }
-  return !(await findEvolutionInstance(instanceName));
-}
-
-async function removeEvolutionInstance(instanceName: string) {
-  if (!instanceName) return;
-  const current = await findEvolutionInstance(instanceName);
-  if (!current) return;
-  if (!evolutionInstanceClosed(current)) {
-    await evo(`/instance/logout/${encodeURIComponent(instanceName)}`, "DELETE", undefined, 8000).catch(() => null);
-  }
-  if (await evolutionDeleteAccepted(instanceName)) return;
-  await evo(`/instance/logout/${encodeURIComponent(instanceName)}`, "DELETE", undefined, 8000).catch(() => null);
-  if (await evolutionDeleteAccepted(instanceName)) return;
-  if (await findEvolutionInstance(instanceName)) fail("Não foi possível excluir o número na Evolution.");
 }
 
 async function teamChannelRows(organizationId: string) {
@@ -1287,9 +965,7 @@ export async function disconnectChatbotConnection(userId: string, connectionId: 
   const { organizationId, admin } = await membership(userId, "connection");
   if (!admin) fail("Somente o administrador da empresa pode desconectar um WhatsApp.");
   const current = await ownedConnection(organizationId, connectionId);
-  await evo(`/instance/logout/${encodeURIComponent(cell(current, "instance_name"))}`, "DELETE").catch(
-    () => null,
-  );
+  await waha.remove(cell(current, "instance_name"), true);
   const updated = await table("chatbot_connections")
     .update({ status: "disconnected", updated_at: new Date().toISOString() })
     .eq("id", connectionId)
@@ -1362,11 +1038,7 @@ export async function sendChatbotMessage(
       preview: replyPreview,
     });
   }
-  const sent = await evo(
-    `/message/sendText/${encodeURIComponent(cell(connection, "instance_name"))}`,
-    "POST",
-    quotedPayload ?? whatsappTextPayload(phone, clean),
-  );
+  const sent = await waha.send(cell(connection, "instance_name"), quotedPayload ?? whatsappTextPayload(phone, clean));
   const externalId = readMessageId(sent);
   const row: Record<string, unknown> = {
     organization_id: organizationId,
@@ -1412,7 +1084,7 @@ const mediaFileInflight = new Map<
   string,
   Promise<{ at: number; mime: string; base64: string; kind: "image" | "video" | "audio" | "document" } | null>
 >();
-/** Raw WhatsApp/Evolution message kept briefly so getBase64 can use mediaKey/url after webhook. */
+/** Metadados temporários para baixar a mídia da WAHA. */
 const mediaRawCache = new Map<string, { at: number; raw: unknown }>();
 
 function mediaCacheKey(instanceName: string, externalId: string, kind: "image" | "video" | "audio" | "document") {
@@ -1481,7 +1153,7 @@ async function warmIncomingMedia(
     }
     return;
   }
-  const file = await fetchEvolutionMedia(instanceName, externalId, kind, {
+  const file = await fetchWahaMedia(instanceName, externalId, kind, {
     raw: record,
     remoteJid: persist?.remoteJid,
     fromMe: persist?.fromMe,
@@ -1518,19 +1190,15 @@ export async function sendChatbotMedia(userId: string, conversationId: string, i
   await assertConnectionAccess(userId, organizationId, admin, cell(connection, "id"));
   if (cell(connection, "status") !== "connected") fail("O WhatsApp dessa conversa não está conectado.");
   const instanceName = cell(connection, "instance_name");
-  const instance = encodeURIComponent(instanceName);
+  const instance = instanceName;
   const sent = file.kind === "audio"
-    ? await evo(`/message/sendWhatsAppAudio/${instance}`, "POST", whatsappFlowAudioPayload(phone, raw), 60000)
-    : await evo(
-        `/message/sendMedia/${instance}`,
-        "POST",
-        file.kind === "document"
+    ? await waha.send(instance, { ...whatsappFlowAudioPayload(phone, raw), mimetype: file.mime, fileName: file.name }, 60000)
+    : await waha.send(instance, file.kind === "document"
           ? whatsappDocumentPayload(phone, file.name, raw)
           : file.kind === "video"
             ? whatsappVideoPayload(phone, file.name, file.mime, raw)
             : whatsappImagePayload(phone, file.name, file.mime, raw),
-        file.kind === "image" ? 60000 : 90000,
-      );
+        file.kind === "image" ? 60000 : 90000);
   const externalId = readMessageId(sent);
   const text = file.kind === "audio" ? "[áudio]" : file.kind === "video" ? "[vídeo]" : file.kind === "image" ? "[imagem]" : file.name;
   const row = {
@@ -1553,7 +1221,7 @@ export async function sendChatbotMedia(userId: string, conversationId: string, i
   } else if (saved.error) fail(schemaMessage(saved.error.message));
   else messageId = saved.data?.id ?? "";
   if (!messageId) fail("Não foi possível registrar a mensagem enviada.");
-  // Keep the bytes we just sent so inbox preview does not wait on Evolution getBase64.
+  // Keep the bytes we just sent so inbox preview does not wait on WAHA.
   if (externalId) {
     rememberMediaFile(instanceName, externalId, { mime: file.mime, base64: raw, kind: file.kind });
   }
@@ -1598,12 +1266,7 @@ export async function sendChatbotCadastro(userId: string, conversationId: string
   const connection = await ownedConnection(organizationId, cell(conversation.data, "connection_id"));
   await assertConnectionAccess(userId, organizationId, admin, cell(connection, "id"));
   if (cell(connection, "status") !== "connected") fail("O WhatsApp dessa conversa não está conectado.");
-  const sent = await evo(
-    `/message/sendButtons/${encodeURIComponent(cell(connection, "instance_name"))}`,
-    "POST",
-    whatsappCadastroButton(phone, clean),
-  );
-  if (isGhostButtonResponse(sent)) fail("O WhatsApp não confirmou o botão de cadastro.");
+  const sent = await waha.send(cell(connection, "instance_name"), whatsappTextPayload(phone, contractingButtonText(clean)));
   const externalId = readMessageId(sent);
   const saved = await table("chatbot_messages")
     .insert({
@@ -1677,14 +1340,14 @@ export async function sendChatbotArtes(userId: string, conversationId: string) {
   const dir = artesDirectory();
   const names = artesFileNames(readdirSync(dir));
   if (!names.length) fail("Não há artes para enviar nessa pasta.");
-  const instance = encodeURIComponent(cell(connection, "instance_name"));
+  const instance = cell(connection, "instance_name");
   let sent = 0;
   for (const name of names) {
     const bytes = readFileSync(join(dir, name));
     const mime = artesMime(name);
     if (bytes.byteLength > artesMaxBytes || !imageBytes(bytes, mime)) fail(`A arte ${name} não pode ser enviada.`);
     try {
-      const result = await evo(`/message/sendMedia/${instance}`, "POST", whatsappImagePayload(phone, name, mime, bytes.toString("base64")), 60000);
+      const result = await waha.send(instance, whatsappImagePayload(phone, name, mime, bytes.toString("base64")), 60000);
       const externalId = readMessageId(result);
       const saved = await table("chatbot_messages")
         .insert({
@@ -1707,7 +1370,7 @@ export async function sendChatbotArtes(userId: string, conversationId: string) {
           updated_at: new Date().toISOString(),
         });
       }
-      if (error instanceof Error && error.message !== "A Evolution API não concluiu a operação.") throw error;
+      if (error instanceof Error && !error.message.startsWith("A WAHA não concluiu")) throw error;
       fail(`Não foi possível enviar a arte ${name}.`);
     }
   }
@@ -1762,12 +1425,7 @@ export async function sendChatbotMinuta(userId: string, conversationId: string) 
   await assertConnectionAccess(userId, organizationId, admin, cell(connection, "id"));
   if (cell(connection, "status") !== "connected") fail("O WhatsApp dessa conversa não está conectado.");
   const pdf = minutaPdfBase64();
-  const sent = await evo(
-    `/message/sendMedia/${encodeURIComponent(cell(connection, "instance_name"))}`,
-    "POST",
-    whatsappDocumentPayload(phone, minutaFileName, pdf),
-    60000,
-  );
+  const sent = await waha.send(cell(connection, "instance_name"), whatsappDocumentPayload(phone, minutaFileName, pdf), 60000);
   const externalId = readMessageId(sent);
   const saved = await table("chatbot_messages")
     .insert({
@@ -1847,9 +1505,9 @@ export async function sendChatbotProposta(userId: string, conversationId: string
   const connection = await ownedConnection(organizationId, cell(conversation.data, "connection_id"));
   await assertConnectionAccess(userId, organizationId, admin, cell(connection, "id"));
   if (cell(connection, "status") !== "connected") fail("O WhatsApp dessa conversa não está conectado.");
-  const instance = encodeURIComponent(cell(connection, "instance_name"));
+  const instance = cell(connection, "instance_name");
   const pdf = assetPdfBase64("nex-apresentacao.pdf", "A proposta não está disponível no servidor.");
-  const document = await evo(`/message/sendMedia/${instance}`, "POST", whatsappDocumentPayload(phone, propostaFileName, pdf), 90000);
+  const document = await waha.send(instance, whatsappDocumentPayload(phone, propostaFileName, pdf), 90000);
   const savedDocument = await table("chatbot_messages")
     .insert({
       organization_id: organizationId,
@@ -1863,7 +1521,7 @@ export async function sendChatbotProposta(userId: string, conversationId: string
     .maybeSingle();
   if (savedDocument.error) fail(schemaMessage(savedDocument.error.message));
   for (const text of propostaMessages) {
-    const sent = await evo(`/message/sendText/${instance}`, "POST", whatsappTextPayload(phone, text));
+    const sent = await waha.send(instance, whatsappTextPayload(phone, text));
     const saved = await table("chatbot_messages")
       .insert({
         organization_id: organizationId,
@@ -2262,7 +1920,7 @@ async function requestChatbotRating(organizationId: string, conversation: Record
     if (!phone || cell(connection.data, "status") !== "connected") return;
     const text = ratingMessage(cell(settings.data, "chatbot_rating_prompt"));
     await showBotPresence(cell(connection.data, "instance_name"), phone, text);
-    const sent = await evo(`/message/sendText/${encodeURIComponent(cell(connection.data, "instance_name"))}`, "POST", { number: phone, text });
+    const sent = await waha.send(cell(connection.data, "instance_name"), { number: phone, text });
     const saved = await table("chatbot_messages")
       .insert({
         organization_id: organizationId,
@@ -2360,94 +2018,41 @@ export async function transferChatbotConversation(userId: string, conversationId
   if (!updated.data) fail("Só quem assumiu a conversa pode transferir.");
 }
 
-export async function ingestEvolutionWebhook(request: Request) {
-  const { key } = evolutionRuntime();
-  const payload = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!payload) return new Response("invalid", { status: 400 });
-  const header = request.headers.get("apikey") || request.headers.get("x-api-key") || "";
-  const authorization = request.headers.get("authorization") ?? "";
-  const bearer = authorization.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : "";
-  const queryToken = new URL(request.url).searchParams.get("token") ?? "";
-  const providedKey = payload["apikey"];
-  const bodyKey = typeof providedKey === "string" ? providedKey : "";
-  const authorized = [header, bearer, queryToken, bodyKey].some((value) => sameSecret(value, key));
-  if (!key || !authorized) return new Response("unauthorized", { status: 401 });
-  const instance = cell(payload, "instance");
-  if (!instance) return new Response("ok");
+export async function ingestWahaWebhook(request: Request) {
+  const hook = waha.verifyEvent(await request.text(), request.headers);
+  if (!hook) return new Response("unauthorized", { status: 401 });
+  const { instance, event, payload, sender } = hook;
   const found = await table("chatbot_connections").select("*").eq("instance_name", instance).maybeSingle();
-  if (found.error || !found.data) return new Response("ok");
-  const event = cell(payload, "event").toLowerCase();
-  if (event.includes("connection")) {
-    const status = evolutionConnectionStatus(readState(payload["data"] ?? payload));
+  if (found.error) return new Response("retry", { status: 503 });
+  if (!found.data) return new Response("ok");
+  if (event === "session.status") {
     const previous = cell(found.data, "status");
-    const removed = status === "disconnected" && whatsappDeviceRemoved(connectionStatusReason(payload));
-    const next = status;
-    const sender = payload["sender"];
-    const senderPhone = whatsappJidPhone(typeof sender === "string" ? sender : "");
-    const phone = preferredWhatsappPhone(cell(found.data, "phone"), senderPhone);
+    const next = waha.status(payload["status"]);
+    const phone = preferredWhatsappPhone(cell(found.data, "phone"), whatsappJidPhone(sender.replace("@c.us", "@s.whatsapp.net")));
     if (next === "connected" && previous !== "connected") {
       scheduleWhatsappName(cell(found.data, "instance_name"), cell(found.data, "display_name"));
     }
-    await table("chatbot_connections")
+    const update = await table("chatbot_connections")
       .update({
         status: next,
         ...(phone ? { phone } : {}),
         updated_at: new Date().toISOString(),
-        last_error: next === "connected" ? "" : removed ? whatsappDeviceRemovedMessage : next === "disconnected" ? evolutionInactiveMessage : cell(found.data, "last_error"),
+        last_error: next === "disconnected" ? evolutionInactiveMessage : "",
       })
-      .eq("id", cell(found.data, "id"));
-  }
-  if (acceptsInboundMessageEvent(event)) {
-    const data = payload["data"];
-    const items = evolutionIncomingMessages(data);
-    // Some Evolution builds put base64 on the envelope, not on each message item.
-    if (data && typeof data === "object" && !Array.isArray(data) && items.length === 1) {
-      const envelope = data as Record<string, unknown>;
-      if (typeof envelope["base64"] === "string" && typeof items[0]["base64"] !== "string") {
-        items[0]["base64"] = envelope["base64"];
-      }
-      if (typeof envelope["mimetype"] === "string" && typeof items[0]["mimetype"] !== "string") {
-        items[0]["mimetype"] = envelope["mimetype"];
-      }
-    }
-    const knownLids = rememberLidPhones(items);
-    for (const item of items) {
-      if (evolutionReactionPayload(item)) {
-        await storeIncomingReaction(found.data, item);
-        continue;
-      }
-      if (evolutionEditedMessage(item)) {
-        await storeIncomingEditedMessage(found.data, item);
-        continue;
-      }
+      .eq("id", cell(found.data, "id"))
+      .select("id")
+      .maybeSingle();
+    if (update.error || !update.data) return new Response("retry", { status: 503 });
+  } else {
+    const item = waha.inbound(payload, event);
+    if (!item) return new Response("ok");
+    if (event === "message.reaction") await storeIncomingReaction(found.data, item);
+    else if (event === "message.edited") await storeIncomingEditedMessage(found.data, item);
+    else {
+      const knownLids = rememberLidPhones([item]);
       await storeIncoming(found.data, item, knownLids, "webhook");
       void refreshMessageAvatar(found.data, item, knownLids).catch(() => null);
     }
-  }
-  if (acceptsInboundEditedEvent(event)) {
-    const data = payload["data"];
-    const items = Array.isArray(data) ? data : data ? [data] : [];
-    for (const item of items) {
-      if (!item || typeof item !== "object") continue;
-      await storeIncomingEditedMessage(found.data, item);
-    }
-  }
-  if (acceptsInboundReactionEvent(event)) {
-    const data = payload["data"];
-    const items = Array.isArray(data) ? data : data ? [data] : [];
-    for (const item of items) {
-      if (!item || typeof item !== "object") continue;
-      if (evolutionEditedMessage(item)) {
-        await storeIncomingEditedMessage(found.data, item);
-        continue;
-      }
-      await storeIncomingReaction(found.data, item);
-    }
-  }
-  if (event.includes("contacts")) {
-    const data = payload["data"];
-    const items = Array.isArray(data) ? data : data ? [data] : [];
-    for (const item of items) await refreshWebhookAvatar(found.data, item);
   }
   return new Response("ok");
 }
@@ -2473,15 +2078,7 @@ async function saveContactAvatar(organizationId: string, contactId: string, url:
 }
 
 async function requestProfilePicture(instanceName: string, number: string) {
-  const encoded = encodeURIComponent(instanceName);
-  const direct = await evo(`/chat/fetchProfilePictureUrl/${encoded}`, "POST", { number }).catch(() => null);
-  const directUrl = evolutionProfilePictureUrl(direct);
-  if (directUrl) return directUrl;
-  const profile = await evo(`/chat/fetchProfile/${encoded}`, "POST", { number }).catch(() => null);
-  const profileUrl = evolutionProfilePictureUrl(profile);
-  if (profileUrl) return profileUrl;
-  const listed = await evo(`/chat/findContacts/${encoded}`, "POST", { where: { remoteJid: number } }).catch(() => null);
-  return evolutionProfilePictureUrl(listed);
+  return waha.picture(instanceName, number).catch(() => "");
 }
 
 async function durableAvatar(url: string) {
@@ -2554,8 +2151,7 @@ async function lookupGroupSubject(connection: Record<string, unknown>, groupJid:
   const instanceName = cell(connection, "instance_name");
   if (!instanceName) return "";
   try {
-    const body = await evo(`/group/findGroupInfos/${encodeURIComponent(instanceName)}`, "POST", { groupJid }, 8000);
-    const subject = evolutionGroupSubject(body);
+    const subject = await waha.group(instanceName, groupJid);
     groupSubjects.set(groupJid, subject);
     return subject;
   } catch {
@@ -2632,26 +2228,10 @@ async function refreshStaleAvatars(
   return fresh;
 }
 
-async function listMessages(instanceName: string) {
-  return evo(`/chat/findMessages/${encodeURIComponent(instanceName)}`, "POST", {
-    page: 1,
-    offset: 40,
-  }).catch(() => null);
-}
-
-async function importEvolutionMessages(connection: Record<string, unknown>) {
+async function importWahaMessages(connection: Record<string, unknown>) {
   const instanceName = cell(connection, "instance_name");
-  if (!instanceName) return;
-  let listed = await listMessages(instanceName);
-  let items = evolutionIncomingMessages(listed);
-  if (!items.length) {
-    const instances = await evo("/instance/fetchInstances", "GET").catch(() => null);
-    const sibling = evolutionSameOwnerInstance(instances, instanceName);
-    if (sibling) {
-      listed = await listMessages(sibling);
-      items = evolutionIncomingMessages(listed);
-    }
-  }
+  if (!instanceName || cell(connection, "status") !== "connected") return;
+  const items = await waha.recent(instanceName);
   const knownLids = rememberLidPhones(items);
   for (const item of items) await storeIncoming(connection, item, knownLids, "import");
 }
@@ -2684,12 +2264,7 @@ async function contactIdForMessage(organizationId: string, phone: string, name: 
 
 async function resolveLidPhone(instanceName: string, lid: string) {
   if (!instanceName || !lid.endsWith("@lid")) return "";
-  const instance = encodeURIComponent(instanceName);
-  const listed = await evo(`/chat/findContacts/${instance}`, "POST", { where: { remoteJid: lid } }, 8000).catch(() => null);
-  const fromList = evolutionResolvedPhone(listed);
-  if (fromList) return fromList;
-  const profile = await evo(`/chat/fetchProfile/${instance}`, "POST", { number: lid }, 8000).catch(() => null);
-  return evolutionResolvedPhone(profile);
+  return waha.resolveLid(instanceName, lid).catch(() => "");
 }
 
 async function storeIncomingReaction(connection: Record<string, unknown>, data: unknown) {
@@ -2912,11 +2487,6 @@ async function storeIncoming(connection: Record<string, unknown>, data: unknown,
       messageId = cell(existingMedia.data, "id");
     }
     const instanceName = cell(connection, "instance_name");
-    const hasInlineBytes = Boolean(evolutionMediaFile(record, content.mediaKind).kind || evolutionMediaFile(record["message"], content.mediaKind).kind);
-    if (!hasInlineBytes && source === "webhook") {
-      // Re-apply webhook with base64:true when Evolution delivered media metadata without bytes.
-      void ensureWebhook(instanceName, true);
-    }
     const warm = warmIncomingMedia(instanceName, externalId, content.mediaKind, record, inserted && messageId
       ? {
           organizationId,
@@ -2965,15 +2535,14 @@ async function promoteOpenConnection(connection: Record<string, unknown>) {
   if (!instanceName) return connection;
   let state = "";
   try {
-    state = readState(await evo(`/instance/connectionState/${encodeURIComponent(instanceName)}`, "GET"));
+    state = waha.status((await waha.session(instanceName))?.["status"]);
   } catch {
     return connection;
   }
-  if (evolutionConnectionStatus(state) !== "connected") return connection;
+  if (state !== "connected") return connection;
   await table("chatbot_connections")
     .update({ status: "connected", last_error: "", updated_at: new Date().toISOString() })
     .eq("id", cell(connection, "id"));
-  await ensureWebhook(instanceName);
   return { ...connection, status: "connected" };
 }
 
@@ -2994,7 +2563,7 @@ async function thankForRating(connection: Record<string, unknown>, organizationI
     if (!phone) return;
     const text = ratingThanksText;
     await showBotPresence(cell(connection, "instance_name"), phone, text);
-    const sent = await evo(`/message/sendText/${encodeURIComponent(cell(connection, "instance_name"))}`, "POST", { number: phone, text });
+    const sent = await waha.send(cell(connection, "instance_name"), { number: phone, text });
     await table("chatbot_messages")
       .insert({
         organization_id: organizationId,
@@ -3067,7 +2636,7 @@ async function noticeOfflineWaiting(connection: Record<string, unknown>, organiz
     const phone = cell(contact.data, "phone");
     if (!phone) return;
     await showBotPresence(cell(connection, "instance_name"), phone, text);
-    const sent = await evo(`/message/sendText/${encodeURIComponent(cell(connection, "instance_name"))}`, "POST", { number: phone, text });
+    const sent = await waha.send(cell(connection, "instance_name"), { number: phone, text });
     await table("chatbot_messages")
       .insert({
         organization_id: organizationId,
@@ -3158,7 +2727,7 @@ async function ownedChatMessage(userId: string, messageId: string) {
   return { organizationId, message: message.data, conversation: conversation.data, connection };
 }
 
-async function fetchEvolutionMedia(
+async function fetchWahaMedia(
   instanceName: string,
   externalId: string,
   kind: "image" | "video" | "audio" | "document",
@@ -3178,35 +2747,14 @@ async function fetchEvolutionMedia(
     for (let attempt = 0; attempt < delays.length; attempt += 1) {
       if (delays[attempt]) await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
       try {
-        const messagePayload = evolutionMediaFetchMessage({
-          externalId,
-          remoteJid: options?.remoteJid,
-          fromMe: options?.fromMe,
-          raw,
-        });
-        const payload = await evo(
-          `/chat/getBase64FromMediaMessage/${encodeURIComponent(instanceName)}`,
-          "POST",
-          { message: messagePayload, convertToMp4: false },
-          kind === "audio" ? 35000 : 25000,
-        );
-        let file = evolutionMediaFile(payload, kind === "image" ? "" : kind);
-        if (kind === "video" && file.kind === "video" && file.mime && file.mime !== "video/mp4" && file.mime !== "video/webm") {
-          const converted = await evo(
-            `/chat/getBase64FromMediaMessage/${encodeURIComponent(instanceName)}`,
-            "POST",
-            { message: messagePayload, convertToMp4: true },
-            45000,
-          );
-          const next = evolutionMediaFile(converted, "video");
-          if (next.kind) file = next;
-        }
+        const payload = await waha.download(instanceName, externalId, options?.remoteJid ?? "", raw);
+        const file = evolutionMediaFile(payload, kind);
         if (!file.kind) continue;
         const stored = { at: Date.now(), mime: file.mime, base64: file.base64, kind: file.kind };
         mediaFileCache.set(cacheKey, stored);
         return stored;
       } catch {
-        // Evolution often needs a short delay before media bytes are downloadable.
+        // WAHA often needs a short delay before media bytes are downloadable.
       }
     }
     return null;
@@ -3271,7 +2819,7 @@ async function persistMessageMedia(
   options?: { includeAudio?: boolean },
 ) {
   if (!organizationId || !contactId || !messageId || !file.base64 || !file.kind) return;
-  // Áudio toca no inbox via Evolution/cache; não polui "mídias salvas" do contato automaticamente.
+  // Áudio toca no inbox via WAHA/cache; não polui "mídias salvas" do contato automaticamente.
   if (file.kind === "audio" && !options?.includeAudio) return;
   const existing = await table("chatbot_contact_files").select("id").eq("organization_id", organizationId).eq("message_id", messageId).maybeSingle();
   if (!existing.error && existing.data) return;
@@ -3343,7 +2891,7 @@ export async function chatbotMessageMedia(userId: string, messageId: string) {
     const remoteJid = phone ? whatsappRemoteJid(phone) : "";
     const fromMe = cell(owned.message, "direction") === "out";
     try {
-      file = await fetchEvolutionMedia(instanceName, externalId, hinted || "image", {
+      file = await fetchWahaMedia(instanceName, externalId, hinted || "image", {
         raw: rememberedMediaRaw(instanceName, externalId),
         remoteJid: remoteJid || undefined,
         fromMe,
@@ -3354,7 +2902,7 @@ export async function chatbotMessageMedia(userId: string, messageId: string) {
     // Ler uma mensagem não deve recriar uma mídia removida da ficha.
   }
   if (!file) {
-    // Keep the client retrying instead of a hard fail while Evolution finishes downloading bytes.
+    // Keep the client retrying instead of a hard fail while WAHA finishes downloading bytes.
     if (hinted || mediaPlaceholder(text)) return { kind: "" as const, mime: "", base64: "" };
     fail("Não foi possível abrir essa mídia.");
   }
@@ -3386,7 +2934,7 @@ export async function saveChatbotContactMedia(userId: string, messageId: string)
     .eq("organization_id", owned.organizationId)
     .maybeSingle();
   const phone = cell(contact.data, "phone");
-  const file = await fetchEvolutionMedia(
+  const file = await fetchWahaMedia(
     cell(owned.connection, "instance_name"),
     cell(owned.message, "external_id"),
     kind || "image",
@@ -3400,21 +2948,6 @@ export async function saveChatbotContactMedia(userId: string, messageId: string)
   const savedRow = await table("chatbot_contact_files").select("id").eq("organization_id", owned.organizationId).eq("message_id", messageId).maybeSingle();
   if (savedRow.error || !savedRow.data) fail("Não foi possível salvar a mídia no contato.");
   return { saved: true as const };
-}
-
-function readState(payload: unknown) {
-  if (!payload || typeof payload !== "object") return "";
-  const record = payload as Record<string, unknown>;
-  const instance = record["instance"];
-  if (instance && typeof instance === "object") {
-    const state = (instance as Record<string, unknown>)["state"];
-    if (typeof state === "string") return state;
-  }
-  const state = record["state"];
-  if (typeof state === "string") return state;
-  const status = record["status"];
-  if (typeof status === "string") return status;
-  return "";
 }
 
 function readMessageId(payload: unknown) {
@@ -4266,11 +3799,7 @@ async function sendSchedulingNotice(organizationId: string, contactId: string, p
     if (conversation.error || !conversation.data) return false;
     const connection = await ownedConnection(organizationId, cell(conversation.data, "connection_id"));
     if (cell(connection, "status") !== "connected") return false;
-    const sent = await evo(
-      `/message/sendText/${encodeURIComponent(cell(connection, "instance_name"))}`,
-      "POST",
-      whatsappTextPayload(phone, text),
-    );
+    const sent = await waha.send(cell(connection, "instance_name"), whatsappTextPayload(phone, text));
     const conversationId = cell(conversation.data, "id");
     const saved = await table("chatbot_messages")
       .insert({
@@ -5252,7 +4781,7 @@ async function showBotPresence(instanceName: string, number: string, text: strin
   if (!instanceName || !number) return;
   const cue = botPresenceCue({ text, audio });
   try {
-    await evo(`/chat/sendPresence/${encodeURIComponent(instanceName)}`, "POST", { number, presence: cue.presence, delay: cue.delay }, cue.delay + 8000);
+    await waha.presence(instanceName, number, cue.presence, cue.delay);
   } catch {
     return;
   }
@@ -5272,7 +4801,7 @@ async function sendFlowText(connection: Record<string, unknown>, organizationId:
   for (const number of flowDestinations(phone)) {
     if (!skipPresence) void showBotPresence(instanceName, number, text);
     try {
-      sent = await evo(`/message/sendText/${encodeURIComponent(instanceName)}`, "POST", whatsappTextPayload(number, text));
+      sent = await waha.send(instanceName, whatsappTextPayload(number, text));
       break;
     } catch {
       sent = null;
@@ -5352,21 +4881,16 @@ async function sendFlowMedia(connection: Record<string, unknown>, organizationId
   if (downloaded.error || !downloaded.data) return false;
   const base64 = Buffer.from(await downloaded.data.arrayBuffer()).toString("base64");
   const instanceName = cell(connection, "instance_name");
-  const instance = encodeURIComponent(instanceName);
+  const instance = instanceName;
   let sent: unknown = null;
   for (const number of flowDestinations(phone)) {
     try {
       if (media.kind === "audio") {
         await showBotPresence(instanceName, number, text, true);
-        sent = await evo(`/message/sendWhatsAppAudio/${instance}`, "POST", whatsappFlowAudioPayload(number, base64), 60000);
+        sent = await waha.send(instance, { ...whatsappFlowAudioPayload(number, base64), mimetype: media.mime, fileName: media.name }, 60000);
       } else {
         await showBotPresence(instanceName, number, text);
-        sent = await evo(
-          `/message/sendMedia/${instance}`,
-          "POST",
-          { number, mediatype: media.kind, mimetype: media.mime, caption: text, media: base64, fileName: media.name },
-          60000,
-        );
+        sent = await waha.send(instance, { number, mediatype: media.kind, mimetype: media.mime, caption: text, media: base64, fileName: media.name }, 60000);
       }
       break;
     } catch {
@@ -5506,34 +5030,9 @@ async function flowVariableValues(organizationId: string, contactId: string) {
 }
 
 async function sendFlowMenu(connection: Record<string, unknown>, organizationId: string, conversationId: string, contactId: string, text: string, options: FlowMenuOption[]) {
-  if (!text || !options.length || cell(connection, "status") !== "connected") return false;
-  const contact = await table("chatbot_contacts").select("phone").eq("id", contactId).eq("organization_id", organizationId).maybeSingle();
-  const phone = cell(contact.data, "phone");
-  if (!phone) return false;
-  const instanceName = cell(connection, "instance_name");
-  const menuText = flowMenuButtonText(text);
-  const buttons = options.map((option) => ({ type: "reply", displayText: option.label, id: option.id }));
-  let sent: unknown = null;
-  for (const number of flowDestinations(phone)) {
-    try {
-      const response = await evo(`/message/sendButtons/${encodeURIComponent(instanceName)}`, "POST", {
-        number,
-        title: menuText.title,
-        description: menuText.description,
-        footer: menuText.footer,
-        buttons,
-      });
-      if (response && !isGhostButtonResponse(response)) {
-        sent = response;
-        break;
-      }
-    } catch {
-      sent = null;
-    }
-  }
-  if (!sent) return false;
-  await insertFlowMessage(organizationId, conversationId, [text, ...options.map((option) => option.label)].join("\n"), readMessageId(sent));
-  return true;
+  if (!options.length) return false;
+  const labels = options.map((option) => option.id + " - " + option.label);
+  return sendFlowText(connection, organizationId, conversationId, contactId, [text, ...labels].join("\n"));
 }
 
 async function applyFlowActions(connection: Record<string, unknown>, organizationId: string, conversationId: string, contactId: string, actions: FlowAction[]) {

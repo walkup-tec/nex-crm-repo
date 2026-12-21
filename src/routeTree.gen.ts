@@ -57,7 +57,7 @@ import { Route as AuthenticatedMasterCreditosMetaRouteImport } from './routes/_a
 import { Route as AuthenticatedMasterCriativosRouteImport } from './routes/_authenticated/master.criativos'
 import { Route as AuthenticatedMasterFinanceiroRouteImport } from './routes/_authenticated/master.financeiro'
 import { Route as ApiAutentiqueWebhookRouteImport } from './routes/api/autentique/webhook'
-import { Route as ApiChatbotEvoRouteImport } from './routes/api/chatbot/evo'
+import { Route as ApiChatbotWahaRouteImport } from './routes/api/chatbot/waha'
 import { Route as ApiCoraWebhookRouteImport } from './routes/api/cora/webhook'
 import { Route as ApiMetaLowBalanceScanRouteImport } from './routes/api/meta/low-balance-scan'
 import { Route as AuthGoogleCallbackRouteImport } from './routes/auth.google.callback'
@@ -340,9 +340,9 @@ const ApiAutentiqueWebhookRoute = ApiAutentiqueWebhookRouteImport.update({
   path: '/api/autentique/webhook',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiChatbotEvoRoute = ApiChatbotEvoRouteImport.update({
-  id: '/api/chatbot/evo',
-  path: '/api/chatbot/evo',
+const ApiChatbotWahaRoute = ApiChatbotWahaRouteImport.update({
+  id: '/api/chatbot/waha',
+  path: '/api/chatbot/waha',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiCoraWebhookRoute = ApiCoraWebhookRouteImport.update({
@@ -484,7 +484,7 @@ export interface FileRoutesByFullPath {
   '/master/criativos': typeof AuthenticatedMasterCriativosRoute
   '/master/financeiro': typeof AuthenticatedMasterFinanceiroRouteWithChildren
   '/api/autentique/webhook': typeof ApiAutentiqueWebhookRoute
-  '/api/chatbot/evo': typeof ApiChatbotEvoRoute
+  '/api/chatbot/waha': typeof ApiChatbotWahaRoute
   '/api/cora/webhook': typeof ApiCoraWebhookRoute
   '/api/meta/low-balance-scan': typeof ApiMetaLowBalanceScanRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
@@ -547,7 +547,7 @@ export interface FileRoutesByTo {
   '/master/criativos': typeof AuthenticatedMasterCriativosRoute
   '/master/financeiro': typeof AuthenticatedMasterFinanceiroRouteWithChildren
   '/api/autentique/webhook': typeof ApiAutentiqueWebhookRoute
-  '/api/chatbot/evo': typeof ApiChatbotEvoRoute
+  '/api/chatbot/waha': typeof ApiChatbotWahaRoute
   '/api/cora/webhook': typeof ApiCoraWebhookRoute
   '/api/meta/low-balance-scan': typeof ApiMetaLowBalanceScanRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
@@ -615,7 +615,7 @@ export interface FileRoutesById {
   '/_authenticated/master/criativos': typeof AuthenticatedMasterCriativosRoute
   '/_authenticated/master/financeiro': typeof AuthenticatedMasterFinanceiroRouteWithChildren
   '/api/autentique/webhook': typeof ApiAutentiqueWebhookRoute
-  '/api/chatbot/evo': typeof ApiChatbotEvoRoute
+  '/api/chatbot/waha': typeof ApiChatbotWahaRoute
   '/api/cora/webhook': typeof ApiCoraWebhookRoute
   '/api/meta/low-balance-scan': typeof ApiMetaLowBalanceScanRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
@@ -683,7 +683,7 @@ export interface FileRouteTypes {
     | '/master/criativos'
     | '/master/financeiro'
     | '/api/autentique/webhook'
-    | '/api/chatbot/evo'
+    | '/api/chatbot/waha'
     | '/api/cora/webhook'
     | '/api/meta/low-balance-scan'
     | '/auth/google/callback'
@@ -746,7 +746,7 @@ export interface FileRouteTypes {
     | '/master/criativos'
     | '/master/financeiro'
     | '/api/autentique/webhook'
-    | '/api/chatbot/evo'
+    | '/api/chatbot/waha'
     | '/api/cora/webhook'
     | '/api/meta/low-balance-scan'
     | '/auth/google/callback'
@@ -813,7 +813,7 @@ export interface FileRouteTypes {
     | '/_authenticated/master/criativos'
     | '/_authenticated/master/financeiro'
     | '/api/autentique/webhook'
-    | '/api/chatbot/evo'
+    | '/api/chatbot/waha'
     | '/api/cora/webhook'
     | '/api/meta/low-balance-scan'
     | '/auth/google/callback'
@@ -849,7 +849,7 @@ export interface RootRouteChildren {
   ApiContratacaoRoute: typeof ApiContratacaoRoute
   CCodeRoute: typeof CCodeRoute
   ApiAutentiqueWebhookRoute: typeof ApiAutentiqueWebhookRoute
-  ApiChatbotEvoRoute: typeof ApiChatbotEvoRoute
+  ApiChatbotWahaRoute: typeof ApiChatbotWahaRoute
   ApiCoraWebhookRoute: typeof ApiCoraWebhookRoute
   ApiMetaLowBalanceScanRoute: typeof ApiMetaLowBalanceScanRoute
   ApiIntegrationsChatgptOpenapiRoute: typeof ApiIntegrationsChatgptOpenapiRoute
@@ -1202,11 +1202,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAutentiqueWebhookRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/chatbot/evo': {
-      id: '/api/chatbot/evo'
-      path: '/api/chatbot/evo'
-      fullPath: '/api/chatbot/evo'
-      preLoaderRoute: typeof ApiChatbotEvoRouteImport
+    '/api/chatbot/waha': {
+      id: '/api/chatbot/waha'
+      path: '/api/chatbot/waha'
+      fullPath: '/api/chatbot/waha'
+      preLoaderRoute: typeof ApiChatbotWahaRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/cora/webhook': {
@@ -1491,7 +1491,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiContratacaoRoute: ApiContratacaoRoute,
   CCodeRoute: CCodeRoute,
   ApiAutentiqueWebhookRoute: ApiAutentiqueWebhookRoute,
-  ApiChatbotEvoRoute: ApiChatbotEvoRoute,
+  ApiChatbotWahaRoute: ApiChatbotWahaRoute,
   ApiCoraWebhookRoute: ApiCoraWebhookRoute,
   ApiMetaLowBalanceScanRoute: ApiMetaLowBalanceScanRoute,
   ApiIntegrationsChatgptOpenapiRoute: ApiIntegrationsChatgptOpenapiRoute,

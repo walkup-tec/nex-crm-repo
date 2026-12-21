@@ -2,8 +2,8 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { botPresenceCue, whatsappGroupJid, whatsappTextPayload } from "@/lib/chatbot-evo";
 import { chatbotMenuAllowed, chatbotMenusFromStorage } from "@/lib/chatbot-menus";
-import { isGhostButtonResponse, whatsappNumber } from "@/lib/low-balance";
-import { evolutionRuntime } from "@/server/evo.server";
+import { whatsappNumber } from "@/lib/low-balance";
+import * as waha from "@/server/waha.server";
 import {
   agendaMenuForMmsMaster,
   canReadAvailability,
@@ -34,7 +34,6 @@ import {
   remoteMeetingPatch,
   standardMeetingDescription,
   standardMeetingTitle,
-  meetingConfirmButton,
   meetingConfirmUrl,
   meetingNoticeMessages,
   supportMeetingNoticeText,
@@ -1121,36 +1120,10 @@ function readSentId(payload: unknown) {
   return typeof id === "string" ? id : "";
 }
 
-async function evolutionPost(path: string, payload: unknown, timeoutMs = 20000) {
-  const { base, key } = evolutionRuntime();
-  if (!base || !key) return null;
-  const response = await fetch(`${base}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", apikey: key },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  const raw = await response.text();
-  let body: unknown = null;
-  if (raw) {
-    try {
-      body = JSON.parse(raw) as unknown;
-    } catch {
-      body = null;
-    }
-  }
-  if (!response.ok) return null;
-  return body;
-}
-
 async function showTyping(instanceName: string, number: string, text: string) {
   const cue = botPresenceCue({ text });
   try {
-    await evolutionPost(
-      `/chat/sendPresence/${encodeURIComponent(instanceName)}`,
-      { number, presence: cue.presence, delay: cue.delay },
-      cue.delay + 8000,
-    );
+    await waha.presence(instanceName, number, cue.presence, cue.delay);
   } catch {
     return;
   }
@@ -1184,21 +1157,15 @@ async function sendMeetingNotices(organizationId: string, leadId: string, meetin
     const conversationId = cell(conversation, "id");
     for (const text of meetingNoticeMessages({ name: cell(lead.data, "name"), when, email, meetUrl })) {
       await showTyping(instanceName, phone, text);
-      const sent = await evolutionPost(`/message/sendText/${encodeURIComponent(instanceName)}`, whatsappTextPayload(phone, text));
+      const sent = await waha.send(instanceName, whatsappTextPayload(phone, text));
       if (sent) await storeChatMessage(organizationId, conversationId, text, readSentId(sent));
     }
     const url = meetingConfirmUrl(meetingId);
     const label = "Confirmar Agendamento";
     await showTyping(instanceName, phone, label);
-    const button = await evolutionPost(`/message/sendButtons/${encodeURIComponent(instanceName)}`, meetingConfirmButton(phone, url));
-    const stored = button && !isGhostButtonResponse(button) ? `${label}\n${url}` : "";
-    if (stored) {
-      await storeChatMessage(organizationId, conversationId, stored, readSentId(button));
-    } else {
-      const text = `${label}\n${url}`;
-      const sent = await evolutionPost(`/message/sendText/${encodeURIComponent(instanceName)}`, whatsappTextPayload(phone, text));
-      if (sent) await storeChatMessage(organizationId, conversationId, text, readSentId(sent));
-    }
+    const text = label + "\n" + url;
+    const sent = await waha.send(instanceName, whatsappTextPayload(phone, text));
+    await storeChatMessage(organizationId, conversationId, text, readSentId(sent));
     await from("chatbot_conversations").update({ updated_at: new Date().toISOString() }).eq("id", conversationId).eq("organization_id", organizationId);
   } catch (error) {
     console.error("meeting_notice", error instanceof Error ? error.name : "error");

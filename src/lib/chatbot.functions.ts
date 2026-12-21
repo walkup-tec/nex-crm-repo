@@ -7,11 +7,11 @@ type Result<T> = { ok: true; data: T } | { ok: false; message: string };
 
 function publicMessage(error: unknown) {
   const message = error instanceof Error ? error.message : "";
-  console.error("chatbot_action", /apikey|EVO_API_KEY|service_role/i.test(message) ? "redacted" : message);
-  if (/apikey|EVO_API_KEY|service_role/i.test(message)) return "Não foi possível concluir a operação do atendimento.";
+  console.error("chatbot_action", /apikey|WAHA_API_KEY|EVO_API_KEY|service_role/i.test(message) ? "redacted" : message);
+  if (/apikey|WAHA_API_KEY|EVO_API_KEY|service_role/i.test(message)) return "Não foi possível concluir a operação do atendimento.";
   if (/^(A minuta|A proposta|A Autentique|A assinatura|O contrato|O formulário|Informe |Cadastre |Esse contato|Esta conversa)/.test(message)) return message;
   if (/migração/.test(message)) return message;
-  if (/Evolution API/.test(message)) return message;
+  if (/WAHA/.test(message)) return message;
   if (!message || /postgres|PGRST|JWT|fetch failed/i.test(message)) {
     return "Não foi possível concluir a operação do atendimento.";
   }

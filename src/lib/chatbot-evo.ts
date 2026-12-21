@@ -516,7 +516,7 @@ export function composerMediaFile(input: { name: string; mime: string; size: num
   if (!mime) return { ok: false as const, message: kind === "document" ? "Envie um arquivo PDF." : "Esse formato não pode ser enviado." };
   const fallback = kind === "document" ? "arquivo.pdf" : kind === "video" ? "video.mp4" : kind === "audio" ? "audio.ogg" : "imagem.jpg";
   const name = input.name.replace(/[^\w.\- ()]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || fallback;
-  return { ok: true as const, kind, mime, name };
+  return { ok: true, kind, mime, name } as const;
 }
 
 const voiceRecorderMimes = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];

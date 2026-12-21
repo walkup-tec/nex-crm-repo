@@ -11,7 +11,7 @@ export type CreditTopupLedger = {
 };
 
 export function availableFromRegisteredCredit(creditedCents: number, spentCents: number) {
-  if (!Number.isInteger(creditedCents) || creditedCents <= 0) return null;
+  if (!Number.isInteger(creditedCents) || creditedCents < 0) return null;
   const spent = Number.isInteger(spentCents) && spentCents > 0 ? spentCents : 0;
   return Math.max(0, creditedCents - spent);
 }
@@ -19,15 +19,15 @@ export function availableFromRegisteredCredit(creditedCents: number, spentCents:
 export function readCreditTopup(ledger: unknown): CreditTopup | null {
   if (!ledger || typeof ledger !== "object" || Array.isArray(ledger)) return null;
   const record = ledger as Record<string, unknown>;
-  const cents = record.creditedCents;
-  const at = record.creditedAt;
-  if (typeof cents !== "number" || !Number.isInteger(cents) || cents <= 0) return null;
+  const cents = record["creditedCents"];
+  const at = record["creditedAt"];
+  if (typeof cents !== "number" || !Number.isInteger(cents) || cents < 0) return null;
   if (typeof at !== "string" || !at.trim() || Number.isNaN(Date.parse(at))) return null;
   return { cents, at };
 }
 
 export function creditTopupLedger(cents: number, at = new Date().toISOString()): CreditTopupLedger {
-  if (!Number.isInteger(cents) || cents <= 0) {
+  if (!Number.isInteger(cents) || cents < 0) {
     throw new Error("Informe um valor de crédito válido.");
   }
   return {
@@ -62,7 +62,7 @@ export function hasRegisteredCreditTopup(ledger: unknown) {
 const prepaidSyncPattern = /^prepaid:(\d+):(.+)$/;
 
 export function encodePrepaidSyncStatus(cents: number, at: string) {
-  if (!Number.isInteger(cents) || cents <= 0) {
+  if (!Number.isInteger(cents) || cents < 0) {
     throw new Error("Informe um valor de crédito válido.");
   }
   if (!at.trim() || Number.isNaN(Date.parse(at))) {
@@ -77,7 +77,7 @@ export function readPrepaidSyncStatus(syncStatus: unknown): CreditTopup | null {
   if (!match) return null;
   const cents = Number(match[1]);
   const at = match[2] ?? "";
-  if (!Number.isInteger(cents) || cents <= 0) return null;
+  if (!Number.isInteger(cents) || cents < 0) return null;
   if (!at.trim() || Number.isNaN(Date.parse(at))) return null;
   return { cents, at };
 }
@@ -160,4 +160,13 @@ export function mergeOrgLowBalanceFlag(
     checked: true,
     low: Boolean(previous?.low) || accountLow === true,
   };
+}
+
+export function correctedCredit(cents: number, spentToday: number, at: string): CreditTopup {
+  if (!Number.isSafeInteger(cents) || cents < 0 || cents > 2147483647 ||
+      !Number.isSafeInteger(spentToday) || spentToday < 0) {
+    throw new Error("Informe um saldo válido.");
+  }
+  // Insights inclui o gasto anterior ao ajuste no mesmo dia.
+  return { cents: cents + spentToday, at };
 }

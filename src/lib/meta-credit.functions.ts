@@ -63,3 +63,22 @@ export const refreshMasterMetaCreditsFn = createServerFn({ method: "POST" })
     const { refreshMasterMetaCredits } = await import("@/server/meta-credit.server");
     return guard(() => refreshMasterMetaCredits(context.userId));
   });
+
+export const setMasterBalanceFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: { organizationId: string; accountId: string; cents: number }) => {
+    if (typeof data?.organizationId !== "string" || typeof data.accountId !== "string")
+      throw new Error("Conta inválida.");
+    return data;
+  })
+  .handler(async ({ context, data }) => {
+    const { setMasterBalance } = await import("@/server/meta-credit.server");
+    return guard(() => setMasterBalance(context.userId, data.organizationId, data.accountId, data.cents));
+  });
+
+export const currentCreditSnapshotFn = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { currentCreditSnapshot } = await import("@/server/meta-credit.server");
+    return guard(() => currentCreditSnapshot(context.userId));
+  });

@@ -1,5 +1,6 @@
 import { Check, CreditCard, ExternalLink, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
 import stepAccount from "@/assets/meta-saldo-etapa-1.webp";
 import stepPayment from "@/assets/meta-saldo-etapa-2.webp";
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,7 @@ import { normalizeBalanceLink } from "@/lib/balance-link";
 import { isLowMetaBalance } from "@/lib/low-balance";
 import { applyMask } from "@/lib/masks";
 import {
+  currentCreditSnapshotFn,
   getMetaCreditFn,
   registerMetaCreditTopupFn,
 } from "@/lib/meta-credit.functions";
@@ -145,6 +147,46 @@ export function MetaCredits() {
       if (paymentTimerRef.current) window.clearTimeout(paymentTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    const accountId = view?.accountId;
+    if (!accountId || savingTopup || !/^(act_)?\d+$/.test(accountId)) return;
+    let active = true;
+    let running = false;
+    const refresh = async () => {
+      if (running || document.hidden) return;
+      running = true;
+      try {
+        const result = await currentCreditSnapshotFn();
+        if (!active || !result.ok || !result.data) return;
+        const next = result.data;
+        if (next.accountId !== accountId) return;
+        if (next.balanceCents === view.balanceCents && next.creditTopupAt === view.creditTopupAt) return;
+        setView((prev) => prev?.accountId === accountId
+          ? { ...prev, ...next, balanceKind: next.balanceCents == null ? "unknown" : "prepaid" }
+          : prev);
+        window.dispatchEvent(new Event(metaCreditChangedEvent));
+      } catch {
+        // A próxima consulta recupera mudanças perdidas durante desconexões.
+      } finally {
+        running = false;
+      }
+    };
+    const channel = supabase.channel("credit-" + accountId)
+      .on("postgres_changes", {
+        event: "UPDATE", schema: "public", table: "meta_accounts",
+        filter: "external_account_id=eq." + accountId,
+      }, () => void refresh())
+      .subscribe();
+    const timer = window.setInterval(refresh, 5000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      void supabase.removeChannel(channel);
+    };
+  }, [view?.accountId, view?.balanceCents, view?.creditTopupAt, savingTopup]);
 
   const clearPaymentWait = () => {
     if (paymentTimerRef.current) window.clearTimeout(paymentTimerRef.current);

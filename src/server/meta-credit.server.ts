@@ -13,6 +13,7 @@ import { mmsMasterAutomation } from "@/lib/google-calendar";
 import { formatMetaFieldRead, type MetaFieldReport } from "@/lib/meta-balance-debug";
 import { moneyCents, type MetaCreditView } from "@/lib/meta-credit";
 import {
+  correctedCredit,
   appendCreditTopup,
   availableFromRegisteredCredit,
   creditTopupLedger,
@@ -116,6 +117,7 @@ async function rememberBalance(
   accountRowId: string,
   cents: number | null,
   ledger: ReturnType<typeof creditTopupLedger> | { manualCredit: false; entries: [] },
+  expectedStatus: string | null,
   required = false,
 ) {
   const topup = readCreditTopup(ledger);
@@ -132,7 +134,18 @@ async function rememberBalance(
     sync_status: syncStatus,
   };
   if (cents != null) update.balance_cents = cents;
-  const { error } = await supabaseAdmin.from("meta_accounts").update(update).eq("id", accountRowId);
+  // Uma sincronização em andamento não pode desfazer uma edição ou recarga.
+  const save = async (values: Omit<typeof update, "prepaid_ledger">) => {
+    let query = supabaseAdmin.from("meta_accounts").update(values).eq("id", accountRowId);
+    if (required) query = query.eq("selected", true);
+    query = expectedStatus == null
+      ? query.is("sync_status", null)
+      : query.eq("sync_status", expectedStatus);
+    const result = await query.select("id").maybeSingle();
+    if (!result.error && !result.data && required) fail("Saldo alterado. Atualize a tela e tente novamente.");
+    return result;
+  };
+  const { error } = await save(update);
   if (!error) return;
   if (/prepaid_ledger/i.test(error.message)) {
     // Production may not have run 0006_meta_prepaid_ledger.sql yet.
@@ -145,10 +158,7 @@ async function rememberBalance(
       sync_status: syncStatus,
     };
     if (cents != null) fallbackUpdate.balance_cents = cents;
-    const fallback = await supabaseAdmin
-      .from("meta_accounts")
-      .update(fallbackUpdate)
-      .eq("id", accountRowId);
+    const fallback = await save(fallbackUpdate);
     if (!fallback.error) return;
     console.error("meta_prepaid_ledger", fallback.error.code ?? "error", fallback.error.message);
     if (required) fail(publicTopupWriteError(fallback.error.message));
@@ -186,7 +196,7 @@ async function spentSinceTopup(organizationId: string, accountId: string, credit
     return await activeCampaignSpendCents(organizationId, accountId, since, until);
   } catch (error) {
     console.error("meta_campaign_spend", error instanceof Error ? error.name : "error");
-    return 0;
+    fail("Não foi possível consultar o consumo na Meta. Tente novamente.");
   }
 }
 
@@ -195,23 +205,27 @@ async function readBalance(
   accountId: string,
   accountRowId: string,
   prepaidLedger: unknown,
-  syncStatus: unknown = null,
+  syncStatus: string | null,
+  cachedBalance: number,
 ) {
   const topup = resolveCreditTopup(prepaidLedger, syncStatus);
   const [account, paymentError] = await Promise.all([
     readFields(organizationId, accountId, "name,account_id,currency,balance,is_prepay_account"),
     hasBillingPaymentError(organizationId, accountId),
   ]);
-  const chargeCents = moneyCents(account?.balance);
+  const chargeCents = moneyCents(account?.["balance"]);
   if (!topup) {
-    const prepayFlag = account?.is_prepay_account;
+    const prepayFlag = account?.["is_prepay_account"];
     const prepay = typeof prepayFlag === "boolean" ? prepayFlag : null;
     return { availableCents: null as number | null, chargeCents, prepay, paymentError, topup: null };
   }
-  const spentCents = await spentSinceTopup(organizationId, accountId, topup.at);
+  const spentCents = await spentSinceTopup(organizationId, accountId, topup.at).catch(() => null);
+  if (spentCents == null) {
+    return { availableCents: cachedBalance, chargeCents, prepay: null, paymentError, topup };
+  }
   const availableCents = availableFromRegisteredCredit(topup.cents, spentCents);
-  await rememberBalance(accountRowId, availableCents, creditTopupLedger(topup.cents, topup.at));
-  const prepayFlag = account?.is_prepay_account;
+  await rememberBalance(accountRowId, availableCents, creditTopupLedger(topup.cents, topup.at), syncStatus);
+  const prepayFlag = account?.["is_prepay_account"];
   const prepay = typeof prepayFlag === "boolean" ? prepayFlag : null;
   return { availableCents, chargeCents, prepay, paymentError, topup };
 }
@@ -248,6 +262,7 @@ export async function getMetaCredit(userId: string): Promise<MetaCreditView> {
     account.id,
     account.prepaid_ledger,
     account.sync_status,
+    Number(account.balance_cents),
   );
   return {
     accountName: account.name,
@@ -324,7 +339,7 @@ export async function registerMetaCreditTopup(userId: string, cents: number) {
     topup.at,
   );
   const availableCents = availableFromRegisteredCredit(topup.cents, spentCents) ?? amount;
-  await rememberBalance(account.id, availableCents, ledger, true);
+  await rememberBalance(account.id, availableCents, ledger, account.sync_status, true);
   let paymentError = false;
   try {
     paymentError = await hasBillingPaymentError(
@@ -442,6 +457,7 @@ export async function getClientBalanceAlert(userId: string) {
         account.id,
         availableCents,
         creditTopupLedger(topup.cents, topup.at),
+        account.sync_status ?? null,
       );
     } catch (error) {
       console.error("meta_balance_alert", error instanceof Error ? error.name : "error");
@@ -668,12 +684,12 @@ async function listMasterCreditAccounts(): Promise<MasterCreditAccountRow[]> {
   }
 
   return rows.map((row) => ({
-    id: String(row.id ?? ""),
-    organization_id: String(row.organization_id ?? ""),
-    external_account_id: String(row.external_account_id ?? ""),
-    prepaid_ledger: "prepaid_ledger" in row ? row.prepaid_ledger : null,
-    sync_status: typeof row.sync_status === "string" ? row.sync_status : null,
-    selected: row.selected === true,
+    id: String(row["id"] ?? ""),
+    organization_id: String(row["organization_id"] ?? ""),
+    external_account_id: String(row["external_account_id"] ?? ""),
+    prepaid_ledger: "prepaid_ledger" in row ? row["prepaid_ledger"] : null,
+    sync_status: typeof row["sync_status"] === "string" ? row["sync_status"] : null,
+    selected: row["selected"] === true,
   }));
 }
 
@@ -710,6 +726,7 @@ export async function scanMetaCreditBalancesAndAlert() {
         account.id,
         availableCents,
         creditTopupLedger(topup.cents, topup.at),
+        account.sync_status ?? null,
       );
       let paymentError = false;
       try {
@@ -767,4 +784,32 @@ export async function refreshMasterMetaCredits(userId: string) {
     fail("Apenas o Master da MMS pode atualizar os créditos de todas as contas.");
   }
   return scanMetaCreditBalancesAndAlert();
+}
+
+export async function setMasterBalance(userId: string, organizationId: string, accountId: string, cents: number) {
+  const actor = await actorOf(userId);
+  if (actor.role !== "master") fail("Somente o master pode editar o saldo.");
+  if (!/^\d+$/.test(accountId) || !Number.isSafeInteger(cents) || cents < 0 || cents > 2147483647)
+    fail("Conta ou saldo inválido.");
+  const account = await selectedAccount(organizationId);
+  if (!account || account.external_account_id.replace(/^act_/i, "") !== accountId)
+    fail("A conta selecionada mudou. Atualize a tela.");
+  const at = new Date().toISOString();
+  const spent = await spentSinceTopup(organizationId, account.external_account_id, at);
+  const credit = correctedCredit(cents, spent, at);
+  await rememberBalance(account.id, cents, creditTopupLedger(credit.cents, at), account.sync_status, true);
+  return { cents };
+}
+
+export async function currentCreditSnapshot(userId: string) {
+  const actor = await actorOf(userId);
+  const account = await selectedAccount(actor.organizationId);
+  if (!account) return null;
+  const topup = resolveCreditTopup(account.prepaid_ledger, account.sync_status);
+  return {
+    accountId: account.external_account_id,
+    balanceCents: topup ? Number(account.balance_cents) : null,
+    creditTopupAt: topup?.at ?? null,
+    creditTopupCents: topup?.cents ?? null,
+  };
 }

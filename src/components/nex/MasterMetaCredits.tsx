@@ -4,6 +4,7 @@ import {
   Ban,
   Check,
   Coins,
+  Pencil,
   Copy,
   CreditCard,
   RefreshCw,
@@ -30,13 +31,15 @@ import {
 import { listClientsFn } from "@/lib/clients.functions";
 import { isLowMetaBalance, lowBalanceLimitCents } from "@/lib/low-balance";
 import type { MetaPeriod } from "@/lib/meta-access";
-import { refreshMasterMetaCreditsFn } from "@/lib/meta-credit.functions";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { refreshMasterMetaCreditsFn, setMasterBalanceFn } from "@/lib/meta-credit.functions";
 import { cn } from "@/lib/utils";
 
 type CreditStatus = "ok" | "low" | "empty" | "unknown";
 type StatusFilter = "all" | CreditStatus;
 
 type CreditRow = {
+  editable: boolean;
   clientId: string;
   clientName: string;
   accountId: string;
@@ -98,13 +101,18 @@ function toRows(clients: ListedClient[]): CreditRow[] {
     .filter((client) => client.adsMeta !== false)
     .map((client) => {
       const name = clientDisplayName(client);
+      const selected = client.metaAccounts?.find((account) => account.selected);
+      const accountId = selected?.id.replace(/^act_/i, "") ?? accountLabel(client);
+      const balanceCents = selected?.balanceCents ?? client.balanceCents;
+      const balanceKnown = selected?.balanceKnown ?? client.balanceKnown;
       return {
+        editable: !!selected && /^\d+$/.test(accountId),
         clientId: client.id,
         clientName: name,
-        accountId: accountLabel(client),
-        balanceCents: client.balanceCents,
-        balanceKnown: client.balanceKnown,
-        creditStatus: creditStatusOf(client),
+        accountId,
+        balanceCents,
+        balanceKnown,
+        creditStatus: creditStatusOf({ ...client, balanceCents, balanceKnown }),
         clientActive: !isInactiveClient(client.status),
         initials: initialsOf(name),
       };
@@ -124,6 +132,11 @@ export function MasterMetaCredits() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
   const [copiedId, setCopiedId] = useState("");
+
+  const [editing, setEditing] = useState<CreditRow | null>(null);
+  const [amount, setAmount] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [editError, setEditError] = useState("");
 
   const loadClients = useCallback(async () => {
     setLoading(true);
@@ -231,6 +244,52 @@ export function MasterMetaCredits() {
 
   return (
     <div className="space-y-5">
+      <Dialog open={!!editing} onOpenChange={(open) => { if (!open && !saving) setEditing(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Editar saldo de créditos</DialogTitle>
+            <DialogDescription>
+              {editing?.clientName} · Conta {editing?.accountId}. O novo saldo substituirá o valor exibido na NEX.
+            </DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={async (event) => {
+            event.preventDefault();
+            if (!editing || saving) return;
+            const value = amount.trim();
+            if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(value)) {
+              setEditError("Informe um valor como 150,00 ou 0,00.");
+              return;
+            }
+            const cents = Math.round(Number(value.replaceAll(".", "").replace(",", ".")) * 100);
+            setSaving(true);
+            setEditError("");
+            try {
+              const result = await setMasterBalanceFn({
+                data: { organizationId: editing.clientId, accountId: editing.accountId, cents },
+              });
+              if (!result.ok) return setEditError(result.message);
+              setEditing(null);
+              setNotice("Saldo atualizado para " + editing.clientName + ".");
+              await loadClients();
+            } catch {
+              setEditError("Não foi possível confirmar a edição. Atualize a tela.");
+            } finally {
+              setSaving(false);
+            }
+          }}>
+            <label className="block text-sm">Novo saldo (R$)
+              <Input autoFocus inputMode="decimal" value={amount} disabled={saving}
+                onFocus={(event) => event.target.select()}
+                onChange={(event) => setAmount(event.target.value)} />
+            </label>
+            {editError && <p role="alert" className="text-sm text-destructive">{editError}</p>}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={saving} onClick={() => setEditing(null)}>Cancelar</Button>
+              <Button type="submit" disabled={saving}>{saving ? "Salvando…" : "Salvar saldo"}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
         <PeriodPicker
           value={period}
@@ -279,7 +338,7 @@ export function MasterMetaCredits() {
           accentColor="#3b82f6"
           label="Saldo total de créditos"
           value={loading ? "…" : moneyFromCents(totalCents)}
-          comparison={loading ? undefined : `Limite baixo ≤ ${moneyFromCents(lowBalanceLimitCents)}`}
+          comparison={loading ? "" : `Limite baixo ≤ ${moneyFromCents(lowBalanceLimitCents)}`}
         />
         <DashboardKpiCard
           icon={Coins}
@@ -287,7 +346,7 @@ export function MasterMetaCredits() {
           label="Contas com saldo"
           value={loading ? "…" : String(withBalance.length)}
           comparison={
-            loading ? undefined : `${Math.round((withBalance.length / totalKnown) * 100)}% do total (${known.length})`
+            loading ? "" : `${Math.round((withBalance.length / totalKnown) * 100)}% do total (${known.length})`
           }
         />
         <DashboardKpiCard
@@ -296,7 +355,7 @@ export function MasterMetaCredits() {
           label="Contas com saldo baixo"
           value={loading ? "…" : String(lowBalance.length)}
           comparison={
-            loading ? undefined : `${Math.round((lowBalance.length / totalKnown) * 100)}% do total (${known.length})`
+            loading ? "" : `${Math.round((lowBalance.length / totalKnown) * 100)}% do total (${known.length})`
           }
         />
         <DashboardKpiCard
@@ -305,7 +364,7 @@ export function MasterMetaCredits() {
           label="Contas sem saldo"
           value={loading ? "…" : String(emptyBalance.length)}
           comparison={
-            loading ? undefined : `${Math.round((emptyBalance.length / totalKnown) * 100)}% do total (${known.length})`
+            loading ? "" : `${Math.round((emptyBalance.length / totalKnown) * 100)}% do total (${known.length})`
           }
         />
       </div>
@@ -427,6 +486,17 @@ export function MasterMetaCredits() {
                       <td className="px-4 py-3">
                         <div className={cn("font-semibold tabular-nums", dashStrong)}>
                           {row.balanceKnown ? moneyFromCents(row.balanceCents) : "—"}
+                          {row.editable && (
+                            <Button type="button" variant="ghost" size="icon" className="ml-1 size-6"
+                              aria-label={"Editar saldo de " + row.clientName}
+                              onClick={() => {
+                                setEditing(row);
+                                setAmount(row.balanceKnown ? (row.balanceCents / 100).toFixed(2).replace(".", ",") : "");
+                                setEditError("");
+                              }}>
+                              <Pencil className="size-3.5" />
+                            </Button>
+                          )}
                         </div>
                         <span
                           className={cn(

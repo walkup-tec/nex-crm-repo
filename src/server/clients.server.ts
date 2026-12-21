@@ -494,7 +494,13 @@ export async function listClients(userId: string): Promise<ListedClient[]> {
       adAccountIds: manualAccounts.map((row) => row.external_account_id),
       metaAccounts: orgAccounts
         .filter((row) => !row.external_account_id.startsWith(manualPrefix))
-        .map((row) => ({ id: row.external_account_id, name: row.name })),
+        .map((row) => ({
+          id: row.external_account_id,
+          name: row.name,
+          selected: row.selected === true,
+          balanceCents: Number(row.balance_cents),
+          balanceKnown: Boolean(row.last_synced_at),
+        })),
       accessEmail: access?.email ?? "",
       accessUserId: access?.id ?? null,
       invoices: orgInvoices,

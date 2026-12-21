@@ -134,10 +134,10 @@ export function moneyCents(value: unknown): number | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   const offset = offsetOrDisplay(
-    record.amount_in_hundredths ?? record.offsetted_amount ?? record.offset_amount,
+    record["amount_in_hundredths"] ?? record["offsetted_amount"] ?? record["offset_amount"],
   );
   if (offset != null) return offset;
-  return offsetOrDisplay(record.amount);
+  return offsetOrDisplay(record["amount"]);
 }
 
 function offsetOrDisplay(value: unknown) {

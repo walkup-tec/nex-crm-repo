@@ -96,7 +96,7 @@ export type ListedClient = {
   portfolioId: string;
   balanceUrl: string;
   adAccountIds: string[];
-  metaAccounts: { id: string; name: string }[];
+  metaAccounts: { id: string; name: string; selected?: boolean; balanceCents?: number; balanceKnown?: boolean }[];
   accessEmail: string;
   accessUserId: string | null;
   invoices: ClientInvoice[];

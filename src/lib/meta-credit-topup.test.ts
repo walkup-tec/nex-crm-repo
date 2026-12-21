@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  correctedCredit,
   appendCreditTopup,
   availableFromRegisteredCredit,
   creditTopupLedger,
@@ -17,7 +18,7 @@ import {
 
 assert.equal(availableFromRegisteredCredit(10000, 1000), 9000);
 assert.equal(availableFromRegisteredCredit(10000, 15000), 0);
-assert.equal(availableFromRegisteredCredit(0, 1000), null);
+assert.equal(availableFromRegisteredCredit(0, 1000), 0);
 assert.equal(availableFromRegisteredCredit(10000, 0), 10000);
 
 const ledger = creditTopupLedger(20000, "2026-10-07T15:00:00.000Z");
@@ -98,3 +99,14 @@ assert.deepEqual(mergeOrgLowBalanceFlag({ checked: true, low: true }, false), {
 });
 
 console.log("meta-credit-topup tests ok");
+
+const at = "2026-10-07T15:00:00.000Z";
+const adjusted = correctedCredit(1234, 900, at);
+assert.equal(availableFromRegisteredCredit(adjusted.cents, 900), 1234);
+assert.equal(availableFromRegisteredCredit(adjusted.cents, 1000), 1134);
+assert.equal(availableFromRegisteredCredit(appendCreditTopup(adjusted, 500).cents, 1000), 1634);
+assert.deepEqual(readCreditTopup(creditTopupLedger(0, at)), { cents: 0, at });
+assert.deepEqual(readPrepaidSyncStatus(encodePrepaidSyncStatus(0, at)), { cents: 0, at });
+assert.throws(() => correctedCredit(-1, 0, at));
+assert.throws(() => correctedCredit(1.5, 0, at));
+assert.throws(() => appendCreditTopup(adjusted, 0));

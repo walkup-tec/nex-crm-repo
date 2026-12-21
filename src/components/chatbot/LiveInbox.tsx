@@ -1,5 +1,13 @@
-import { MessageSquare, Bot, ExternalLink, Filter, Mic, Pause, Pin, Play, Plus, Search, Send, Square, UserRound, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import {
+  ArrowDown, ArrowLeft, ArrowRightLeft, CalendarDays, CalendarClock, CircleCheck, Funnel, Hourglass, Inbox, MoreVertical, Headset, Reply, Check, Paperclip,
+  Wrench, Palette, FileText, ScrollText, FormInput, FileSignature,
+  MessageSquare, Bot, ExternalLink, PanelRight, SlidersHorizontal, Smartphone, MessageSquareQuote, Mic, Pause, Pin, Play, Plus, Search, SendHorizontal, Square, UserRound, X,
+} from "lucide-react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ThemeToggle } from "@/components/nex/ThemeToggle";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import "./live-inbox.css";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -31,7 +39,7 @@ import { ContactRecord } from "@/components/chatbot/ContactRecord";
 import { WhatsAppChannelStatus } from "@/components/nex/WhatsAppChannelStatus";
 import { MeetingDialog } from "@/components/chatbot/MeetingDialog";
 import { contractingButtonText, contractingFormUrl } from "@/lib/contracting";
-import {   absorbInboxThreadUpdates, acceptSnapshot, addedLeadTag, attendanceLabel, attendanceMark, attendancePhone, audioDurationLabel, audioWaveBars, clientPhoneLabel, composerAttachmentMax, composerDraftAfterSend, composerDraftChange, composerMediaChoices, composerMediaFile, composerSendsOnEnter, inferComposerMediaKind, voiceNoteName, voiceRecorderMime, defaultReturnSlot, headerAttendant, inboxContactLane, inboxDocumentTitle, inboxFiltersActive, inboxHistoryInitial, inboxHistoryPage, inboxLaneAfterOpen, inboxList, inboxOrder, inboxPollIntervalMs, inboxPollNotice, inboxTabCounts, mergeInboxThreadMessages, messageClock, messageHistoryScrollTop, minutaFileName, pendingOutgoing, propostaFileName, propostaMessages, returnInstant, returnMonthCells, saoPauloToday, stickToLatestMessage, tagInk, waitingForHuman, whatsappMask, type ChatbotQuickReply, type ChatbotSnapshot, type ComposerMediaKind, type InboxTab, type InboxListFilters } from "@/lib/chatbot-evo";
+import {   absorbInboxThreadUpdates, acceptSnapshot, addedLeadTag, attendanceLabel, attendanceMark, attendancePhone, audioDurationLabel, audioWaveBars, clientPhoneLabel, composerAttachmentMax, composerDraftAfterSend, composerDraftChange, composerMediaChoices, composerMediaFile, composerSendsOnEnter, inferComposerMediaKind, voiceNoteName, voiceRecorderMime, defaultReturnSlot, headerAttendant, inboxContactLane, inboxDocumentTitle, inboxFiltersActive, inboxHistoryInitial, inboxHistoryPage, inboxLaneAfterOpen, inboxList, inboxOrder, inboxPollIntervalMs, inboxPollNotice, inboxTabCounts, mergeInboxThreadMessages, messageHistoryScrollTop, minutaFileName, pendingOutgoing, propostaFileName, propostaMessages, returnInstant, returnMonthCells, saoPauloToday, stickToLatestMessage, tagInk, waitingForHuman, whatsappMask, type ChatbotQuickReply, type ChatbotSnapshot, type ComposerMediaKind, type InboxTab, type InboxListFilters } from "@/lib/chatbot-evo";
 
 function startChannels(rows: ChatbotSnapshot["connections"] | undefined) {
   const all = rows ?? [];
@@ -187,7 +195,7 @@ function VoiceNote({ file, sentAt, outgoing }: { file: LoadedMedia; sentAt: stri
         onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime)}
         onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
       />
-      <time dateTime={sentAt}>{messageClock(sentAt)}</time>
+      <time dateTime={sentAt}>{clockText(sentAt)}</time>
     </div>
   );
 }
@@ -282,7 +290,7 @@ function ChatMedia({
         <div className="media-pending-row" role="status" aria-live="polite">
           <span className="media-pending-spin" aria-hidden />
           <span className="media-pending-label">{label}</span>
-          {item.createdAt ? <time className="message-when" dateTime={item.createdAt}>{messageClock(item.createdAt)}</time> : null}
+          {item.createdAt ? <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}</time> : null}
         </div>
       </div>
     );
@@ -349,7 +357,7 @@ function ChatMedia({
           Baixar
         </Button>
       </div>
-      <time className="message-when" dateTime={item.createdAt}>{messageClock(item.createdAt)}</time>
+      <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}</time>
       {file.kind === "document" ? null : (
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-4xl">
@@ -364,11 +372,28 @@ function ChatMedia({
   );
 }
 
+const chatDay = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short" });
+const chatTime = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
+
+function clockText(iso: string) {
+  const stamp = Date.parse(iso);
+  return Number.isFinite(stamp) ? chatTime.format(stamp) : "";
+}
+
+function dayText(iso: string) {
+  const stamp = Date.parse(iso);
+  if (!Number.isFinite(stamp)) return "";
+  const day = chatDay.format(stamp);
+  if (day === chatDay.format(Date.now())) return "Hoje";
+  if (day === chatDay.format(Date.now() - 86400000)) return "Ontem";
+  return day;
+}
+
 function ContactAvatar({ name, avatarUrl }: { name: string; avatarUrl: string }) {
   const [hidden, setHidden] = useState(false);
-  const initials = (name || "?").slice(0, 2).toUpperCase();
+  const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
   useEffect(() => setHidden(false), [avatarUrl]);
-  if (!avatarUrl || hidden) return <span className="avatar">{initials}</span>;
+  if (!avatarUrl || hidden) return <span className="avatar" data-tone={name.length % 5}>{initials || "?"}</span>;
   return (
     <span className="avatar">
       <img src={avatarUrl} alt="" referrerPolicy="no-referrer" onError={() => setHidden(true)} />
@@ -416,6 +441,23 @@ function ReturnCalendar({ value, onChange }: { value: string; onChange: (day: st
 export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?: boolean; conversationId?: string }) {
   const [data, setData] = useState<ChatbotSnapshot | null>(null);
   const [selected, setSelected] = useState(conversationId);
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [wideInbox, setWideInbox] = useState(false);
+  const [awayFromEnd, setAwayFromEnd] = useState(false);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const layout = layoutRef.current;
+    if (!layout) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setWideInbox(entry.contentRect.width >= 1160);
+    });
+    observer.observe(layout);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    setAwayFromEnd(false);
+    if (!selected) setRecordOpen(false);
+  }, [selected]);
   const [draft, setDraft] = useState("");
   const [message, setMessage] = useState("");
   const [signatureError, setSignatureError] = useState("");
@@ -1672,6 +1714,8 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
     if (!data) return null;
     const person = data.contacts.find((contact) => contact.id === item.contactId);
     const channel = data.connections.find((connection) => connection.id === item.connectionId)?.name ?? "";
+    const stageIndex = person?.stage ? data.catalogs.stages.indexOf(person.stage) : -1;
+    const updated = dayText(item.updatedAt);
     const unread = item.unreadCount > 99 ? "99+" : String(item.unreadCount);
     const mark = markFor(item.id);
     const pending = waitingForHuman({
@@ -1686,43 +1730,63 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
         role="button"
         tabIndex={0}
         className={`conversation-row${item.pinned ? " pinned" : ""}${item.id === selected ? " selected" : ""}${item.unreadCount ? " unread" : ""}${pending ? " waiting-human" : ""}`}
+        aria-current={item.id === selected ? "true" : undefined}
         onClick={() => openConversation(item.id)}
         onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             openConversation(item.id);
           }
         }}
       >
-        <ContactAvatar name={person?.name ?? ""} avatarUrl={person?.avatarUrl ?? ""} />
+        <span className="inbox-avatar">
+          <ContactAvatar name={person?.name ?? ""} avatarUrl={person?.avatarUrl ?? ""} />
+          {mark === "bot" && <Bot size={16} aria-label="Atendido pelo bot" />}
+        </span>
         <div className="conversation-main">
-          <strong className="conversation-name"><span>{person?.name}</span>{mark==="bot"?<Bot className="is-bot" size={14} aria-label="Atendido pelo bot"/>:mark==="human"?<UserRound className="is-human" size={14} aria-label="Atendimento humano"/>:null}</strong>
-          <p>{clientPhoneLabel(person?.phone ?? "") || person?.phone}</p>
+          <div className="conversation-name">
+            <strong title={person?.phone}>{person?.name || clientPhoneLabel(person?.phone ?? "") || person?.phone}</strong>
+            <button
+              type="button"
+              className={`pin-toggle${item.pinned ? " pinned" : ""}`}
+              aria-label={item.pinned ? "Desafixar conversa" : "Fixar conversa"}
+              aria-pressed={item.pinned}
+              onClick={(event) => {
+                event.stopPropagation();
+                void togglePin(item.id, item.pinned);
+              }}
+            >
+              <Pin size={13} />
+            </button>
+          </div>
+          <div className="inbox-meta">
+            {channel && <span title={channel}><Smartphone />{channel}</span>}
+            <span title={labelFor(item.id)}><UserRound />{labelFor(item.id)}</span>
+          </div>
           <div className="conversation-tags">
-            {channel ? <span className="status-pill">{channel}</span> : null}
-            <span className={`status-pill${pending ? " waiting" : ""}`}>{labelFor(item.id)}</span>
+            {pending && <span className="status-pill waiting">Aguardando</span>}
             {(person?.tags ?? []).map((tag) => (
-              <span key={tag.name} className="tag-chip conversation-tag" style={{ background: tag.color, color: tagInk(tag.color), borderColor: tag.color }}>
+              <span key={tag.name} className="tag-chip conversation-tag" style={{ "--tag-color": tag.color } as React.CSSProperties}>
                 {tag.name}
               </span>
             ))}
-            {person?.stage ? <span className="status-pill stage">{person.stage}</span> : null}
           </div>
+          {person?.stage && (
+            <div className="inbox-stage" data-step={stageIndex} title={person.stage}>
+              <Funnel size={14} />
+              {stageIndex >= 0 && (
+                <span aria-hidden="true">
+                  {data.catalogs.stages.map((stage, index) => <i key={stage} data-filled={index <= stageIndex} />)}
+                </span>
+              )}
+              <span>{person.stage}</span>
+            </div>
+          )}
         </div>
         <div className="conversation-side">
+          <time dateTime={item.updatedAt} title={item.updatedAt ? updated + " " + clockText(item.updatedAt) : ""}>{updated === "Hoje" ? clockText(item.updatedAt) : updated.slice(0, 5)}</time>
           {item.unreadCount > 0 ? <span className="unread-count">{unread}</span> : null}
-          <button
-            type="button"
-            className={`pin-toggle${item.pinned ? " pinned" : ""}`}
-            aria-label={item.pinned ? "Desafixar conversa" : "Fixar conversa"}
-            aria-pressed={item.pinned}
-            onClick={(event) => {
-              event.stopPropagation();
-              void togglePin(item.id, item.pinned);
-            }}
-          >
-            <Pin size={14} fill={item.pinned ? "currentColor" : "none"} />
-          </button>
         </div>
       </div>
     );
@@ -1806,12 +1870,39 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
   }
 
   const availableChannels = startChannels(data?.connections);
+  const showRecord = Boolean(contact && recordOpen);
+  const record = (
+    <ContactRecord
+      contactId={contact?.id ?? ""}
+      tick={savedMedia}
+      meetingTick={meetingTick}
+      showMeetings={data?.contractingForm === true}
+      preview={contact ? { name: contact.name, phone: contact.phone, avatarUrl: contact.avatarUrl, channel, agent: headerAttendant(conversation?.assigneeName ?? "") } : null}
+      onRenamed={(contactId, name) =>
+        setData((current) =>
+          current
+            ? { ...current, contacts: current.contacts.map((item) => (item.id === contactId ? { ...item, name } : item)) }
+            : current,
+        )
+      }
+    />
+  );
 
   return (
-    <main className="page">
+    <main className="page live-inbox">
       {message ? <p className="info-note mb-5">{message}</p> : null}
-      <div className={`inbox-layout${selected ? " chat-selected" : ""}`}>
-        <section className="conversation-list">
+      <div ref={layoutRef} className={`inbox-layout${selected ? " chat-selected" : ""}${showRecord && wideInbox ? " with-record" : ""}`}>
+        <section className="conversation-list" aria-label="Conversas">
+          {expanded && (
+            <header className="inbox-brand">
+              <span className="inline-flex items-center gap-2">
+                  <span className="bg-brand flex size-7 items-center justify-center rounded-lg text-[11px] font-bold text-primary-foreground shadow-soft">N</span>
+                  <span className="text-[15px] font-bold uppercase tracking-[0.12em] text-foreground">NEX</span>
+                </span>
+              <h1>Atendimento</h1>
+              <ThemeToggle />
+            </header>
+          )}
           <div className="list-tools">
             <div className="list-head">
               <div className="list-title">
@@ -1819,7 +1910,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                   <Plus size={16} />
                 </button>
                 <h2>
-                  Conversas <span className="count">{visibleConversations.length}</span>
+                Conversas
                 </h2>
               </div>
               <button
@@ -1830,7 +1921,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                 aria-expanded={filtersOpen}
                 onClick={() => setFiltersOpen((open) => !open)}
               >
-                <Filter size={15} />
+                <SlidersHorizontal size={18} />
               </button>
             </div>
             <label className="search-field list-search">
@@ -1838,7 +1929,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
               <input
                 value={contactQuery}
                 onChange={(event) => setContactQuery(event.target.value)}
-                placeholder="Nome ou WhatsApp"
+                placeholder="Buscar por nome ou WhatsApp"
                 aria-label="Pesquisar contato por nome ou WhatsApp"
               />
               {contactQuery.trim() ? (
@@ -1858,14 +1949,14 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
             </label>
             <div className="list-lanes" role="tablist" aria-label="Situação do atendimento">
               {([
-                ["atendimento", "Atendimento"],
-                ["aguardando", "Aguardando"],
-                ["robo", "Robô"],
-                ["todos", "Todos"],
-              ] as const).map(([key, label]) => (
-                <button key={key} type="button" role="tab" aria-selected={lane === key} className={key === "aguardando" && laneCount(key) > 0 ? "has-waiting" : undefined} onClick={() => setLane(key)}>
+                ["atendimento", "Atendendo", Headset],
+                ["aguardando", "Aguardando", Hourglass],
+                ["robo", "Robô", Bot],
+                ["todos", "Todas", Inbox],
+              ] as const).map(([key, label, Icon]) => (
+                <button key={key} type="button" role="tab" aria-selected={lane === key} onClick={() => setLane(key)}>
+                  <span><Icon size={14} />{laneCount(key)}</span>
                   {label}
-                  <span>{laneCount(key)}</span>
                 </button>
               ))}
             </div>
@@ -1922,32 +2013,25 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
             </div>
           )}
         </section>
-        <section className="chat-area">
-          {expanded ? null : (
-            <a
-              className="chat-expand"
-              href={selected ? `/chatbot/atendimento#${selected}` : "/chatbot/atendimento"}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Expandir
-              <ExternalLink aria-hidden="true" />
-            </a>
-          )}
+        <section className="chat-area" aria-label="Atendimento">
           <div className="chat-top">
-            <Button variant="ghost" size="sm" className="lg:hidden" onClick={() => setSelected("")}>
-              Conversas
-            </Button>
+            <button className="inbox-back" type="button" aria-label="Voltar às conversas" onClick={() => setSelected("")}>
+              <ArrowLeft size={18} />
+            </button>
             {conversation ? (
-              <div className="chat-identity">
-                <span>
-                  <small>Canal</small>
-                  <strong>{channel || "Sem canal"}</strong>
-                </span>
-                <span>
-                  <small>Atendente</small>
-                  <strong>{headerAttendant(conversation.assigneeName)}</strong>
-                </span>
+              <div className="inbox-identity">
+                  <span className="inbox-avatar">
+                  <ContactAvatar name={contact?.name ?? ""} avatarUrl={contact?.avatarUrl ?? ""} />
+                    {data?.connections.some((entry) => entry.id === conversation.connectionId && entry.status === "connected") &&
+                      <i title="Canal conectado" />}
+                  </span>
+                <div>
+                  <h2>{contact?.name || contact?.phone}</h2>
+                  <div className="inbox-meta">
+                    <span title={channel}><Smartphone />{channel || "Sem canal"}</span>
+                    <span title={conversation.assigneeName}><UserRound />{headerAttendant(conversation.assigneeName)}</span>
+                  </div>
+                </div>
               </div>
             ) : (
               <span>
@@ -1955,42 +2039,56 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                 Nenhuma conversa selecionada
               </span>
             )}
-            {expanded || conversation ? (
-              <div className="chat-actions">
-                {conversation ? (
-                  <>
-                    <button
-                      type="button"
-                      className={`bot-block${contact?.botsDisabled ? " blocked" : ""}`}
-                      aria-pressed={contact?.botsDisabled === true}
-                      aria-label={contact?.botsDisabled ? "Reativar bots deste contato" : "Desativar bots deste contato"}
-                      title={contact?.botsDisabled ? "Bots desativados para este contato" : "Bots ativos para este contato"}
-                      disabled={blockingBots || !contact}
-                      onClick={() => contact && void toggleBots(contact.id, !contact.botsDisabled)}
-                    >
-                      <Bot size={16} />
-                    </button>
-                    <Button type="button" size="sm" variant="outline" onClick={() => void openReturn()}>
-                      Retorno
+            <div className="chat-actions">
+              {!expanded && (
+                <a className="inbox-icon" title="Expandir atendimento" aria-label="Expandir atendimento"
+                  href={selected ? `/chatbot/atendimento#${selected}` : "/chatbot/atendimento"}
+                  target="_blank" rel="noreferrer">
+                  <ExternalLink size={16} />
+                </a>
+              )}
+              {conversation ? (
+                <>
+                  {conversation.mine ? (
+                    <Button type="button" size="sm" variant="outline" title="Transferir" aria-label="Transferir" onClick={() => void openTransfer(conversation.id)}>
+                      <ArrowRightLeft /><span>Transferir</span>
                     </Button>
-                    {data?.contractingForm ? (
-                      <Button type="button" size="sm" variant="outline" onClick={() => setMeetingOpen(true)}>
-                        Agendar reunião
-                      </Button>
-                    ) : null}
-                    {conversation.mine ? (
-                      <Button type="button" size="sm" variant="outline" onClick={() => void openTransfer(conversation.id)}>
-                        Transferir
-                      </Button>
-                    ) : null}
-                    <Button type="button" size="sm" disabled={finishing || conversation.status === "closed"} onClick={() => void finish(conversation.id)}>
-                      {finishing ? "Finalizando" : "Finalizar"}
-                    </Button>
-                  </>
-                ) : null}
-                {expanded ? <WhatsAppChannelStatus enabled /> : null}
-              </div>
-            ) : null}
+                  ) : null}
+                  <Button type="button" size="sm" className="inbox-brand-action" title="Finalizar" aria-label="Finalizar" disabled={finishing || conversation.status === "closed"} onClick={() => void finish(conversation.id)}>
+                    <CircleCheck /><span>{finishing ? "Finalizando" : "Finalizar"}</span>
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button type="button" className="inbox-icon" aria-label="Mais ações">
+                        <MoreVertical size={18} />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="rounded-xl">
+                      <DropdownMenuItem onSelect={() => void openReturn()}>
+                        <CalendarClock /> Agendar retorno
+                      </DropdownMenuItem>
+                      {data?.contractingForm && (
+                        <DropdownMenuItem onSelect={() => setMeetingOpen(true)}>
+                          <CalendarDays /> Agendar reunião
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem disabled={blockingBots || !contact}
+                        onSelect={() => { if (contact) void toggleBots(contact.id, !contact.botsDisabled); }}>
+                        <Bot /> {contact?.botsDisabled ? "Reativar bots deste contato" : "Desativar bots deste contato"}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => void togglePin(conversation.id, conversation.pinned)}>
+                        <Pin /> {conversation.pinned ? "Desafixar conversa" : "Fixar conversa"}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <button className="inbox-icon" type="button" disabled={!contact} title="Ficha do contato"
+                    aria-label="Ficha do contato" aria-expanded={showRecord} onClick={() => setRecordOpen(!recordOpen)}>
+                  <PanelRight size={18} />
+                </button>
+              </>
+              ) : null}
+              {expanded ? <WhatsAppChannelStatus enabled /> : null}
+            </div>
           </div>
           {conversation ? (
             <>
@@ -2000,6 +2098,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                 onScroll={(event) => {
                   const box = event.currentTarget;
                   stickToBottom.current = stickToLatestMessage(box.scrollHeight - box.scrollTop - box.clientHeight);
+                  setAwayFromEnd(!stickToBottom.current);
                   if (box.scrollTop < 80) void loadOlderHistory();
                 }}
               >
@@ -2008,63 +2107,73 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                     Carregando...
                   </p>
                 ) : null}
-                {messages.map((item) =>
-                  item.internal ? (
-                    <div className="internal-note" key={item.id}>
-                      <span>Nota interna</span>
-                      <p>{item.text}</p>
-                      <time className="message-when" dateTime={item.createdAt}>{messageClock(item.createdAt)}</time>
-                    </div>
-                  ) : (
-                    <div className={`message-stack ${item.direction}`} key={item.id}>
-                      {expectsMedia(item) ? (
-                        <ChatMedia
-                          item={item}
-                          onSaved={() => setSavedMedia((value) => value + 1)}
-                          onLayout={settleHistoryAfterMedia}
-                        />
+                {messages.map((item, index) => {
+                  const previous = messages[index - 1];
+                  const day = dayText(item.createdAt);
+                  return (
+                    <Fragment key={item.id}>
+                      {day && (!previous || dayText(previous.createdAt) !== day) && (
+                        <div className="inbox-day"><CalendarDays size={13} />{day}</div>
+                      )}
+                      {item.internal ? (
+                        <div className="internal-note">
+                          <span>Nota interna</span>
+                          <p>{item.text}</p>
+                          <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}</time>
+                        </div>
                       ) : (
-                        <div className={`message-bubble ${item.direction === "in" ? "in" : "out"}`}>
-                          {item.replyPreview ? (
-                            <div className="message-quote">
-                              <span>Respondendo</span>
-                              <p>{item.replyPreview}</p>
+                        <div className={`message-stack ${item.direction}`}>
+                          {expectsMedia(item) ? (
+                            <ChatMedia
+                              item={item}
+                              onSaved={() => setSavedMedia((value) => value + 1)}
+                              onLayout={settleHistoryAfterMedia}
+                            />
+                          ) : (
+                            <div className={`message-bubble ${item.direction === "in" ? "in" : "out"}`}>
+                              {item.replyPreview ? (
+                                <div className="message-quote">
+                                  <span>Respondendo</span>
+                                  <p>{item.replyPreview}</p>
+                                </div>
+                              ) : null}
+                              <span className="message-text">{item.text}</span>
+                              <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}{item.direction === "out" && (item.sendStatus === "sent" || !!item.externalId) && <Check size={14} aria-label="Enviado" />}</time>
+                            </div>
+                          )}
+                          {item.direction === "out" && (item.sendStatus === "uploading" || (expectsMedia(item) && item.sendStatus === "sent")) ? (
+                            <p
+                              className={`message-send-status${item.sendStatus === "uploading" ? " loading" : " sent"}`}
+                              role="status"
+                            >
+                              {item.sendStatus === "uploading" ? "Carregando" : "Enviado"}
+                            </p>
+                          ) : null}
+                          {item.reactions?.length ? (
+                            <div className={`message-reactions ${item.direction}`} aria-label="Reações">
+                              {item.reactions.map((reaction) => (
+                                <span key={`${reaction.emoji}-${reaction.fromMe ? "me" : "them"}`}>{reaction.emoji}</span>
+                              ))}
                             </div>
                           ) : null}
-                          <span className="message-text">{item.text}</span>
-                          <time className="message-when" dateTime={item.createdAt}>{messageClock(item.createdAt)}</time>
+                          {composerOpen && item.externalId ? (
+                            <button
+                              type="button"
+                              aria-label="Responder"
+                              className={`message-reply-btn ${item.direction}`}
+                              onClick={() => {
+                                setReplyTo(item);
+                                composerRef.current?.focus();
+                              }}
+                            >
+                              <Reply size={16} aria-label="Responder" />
+                            </button>
+                          ) : null}
                         </div>
                       )}
-                      {item.direction === "out" && (item.sendStatus === "uploading" || item.sendStatus === "sent") ? (
-                        <p
-                          className={`message-send-status${item.sendStatus === "uploading" ? " loading" : " sent"}`}
-                          role="status"
-                        >
-                          {item.sendStatus === "uploading" ? "Carregando" : "Enviado"}
-                        </p>
-                      ) : null}
-                      {item.reactions?.length ? (
-                        <div className={`message-reactions ${item.direction}`} aria-label="Reações">
-                          {item.reactions.map((reaction) => (
-                            <span key={`${reaction.emoji}-${reaction.fromMe ? "me" : "them"}`}>{reaction.emoji}</span>
-                          ))}
-                        </div>
-                      ) : null}
-                      {composerOpen && item.externalId ? (
-                        <button
-                          type="button"
-                          className={`message-reply-btn ${item.direction}`}
-                          onClick={() => {
-                            setReplyTo(item);
-                            composerRef.current?.focus();
-                          }}
-                        >
-                          Responder
-                        </button>
-                      ) : null}
-                    </div>
-                  ),
-                )}
+                    </Fragment>
+                  );
+                })}
                 {signatureError ? (
                   <div className="internal-note signature-failure">
                     <span>Assinatura</span>
@@ -2072,6 +2181,16 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                   </div>
                 ) : null}
               </div>
+              {awayFromEnd && (
+                <button type="button" className="inbox-latest" onClick={() => {
+                  const box = historyRef.current;
+                  if (box) box.scrollTop = box.scrollHeight;
+                  stickToBottom.current = true;
+                  setAwayFromEnd(false);
+                }}>
+                  <ArrowDown size={14} /> Mais recentes
+                </button>
+              )}
               {conversation.open || conversation.mine ? (
               <form
                 className={`composer${dropActive ? " drop-active" : ""}`}
@@ -2133,39 +2252,6 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                     ))}
                   </div>
                 ) : null}
-                <textarea
-                  ref={composerRef}
-                  value={draft}
-                  onChange={(event) => {
-                    const sent = lastSent.current;
-                    const next = composerDraftChange(event.target.value, sent);
-                    if (next !== event.target.value) event.target.value = next;
-                    if (sent && next.trim() !== sent.trim()) lastSent.current = "";
-                    setDraft(next);
-                  }}
-                  onPaste={(event) => {
-                    const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"));
-                    if (!files.length) return;
-                    event.preventDefault();
-                    queueComposerFiles(files, "image");
-                  }}
-                  onKeyDown={(event) => {
-                    if (recording || event.nativeEvent.isComposing) return;
-                    const enter = event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter";
-                    if (enter && !event.shiftKey && !pending && attachments.length && !event.currentTarget.value.trim()) {
-                      event.preventDefault();
-                      void sendComposer();
-                      return;
-                    }
-                    if (!composerSendsOnEnter({ key: event.key, code: event.code, shiftKey: event.shiftKey, pending, text: event.currentTarget.value })) return;
-                    event.preventDefault();
-                    void sendComposer();
-                  }}
-                  placeholder="Escreva a resposta para este contato..."
-                  aria-label="Resposta"
-                  rows={3}
-                />
-                <p className="composer-hint">Shift + Enter para nova linha</p>
                 {recording ? (
                   <p className="composer-recording" role="status">
                     <span className="composer-recording-dot" aria-hidden="true" />
@@ -2231,7 +2317,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                         setMediaOpen((open) => !open);
                       }}
                     >
-                      <Plus />
+                      <Paperclip />
                     </Button>
                     <input
                       ref={mediaInputRef}
@@ -2247,48 +2333,85 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                         queueComposerFiles(picked, kind);
                       }}
                     />
-                    <Button type="button" variant="outline" size="sm" disabled={pending} aria-expanded={quickOpen} onClick={() => void openQuickReplies()}>
-                      Respostas rápidas
+                    <Button type="button" variant="ghost" size="icon" disabled={pending} aria-expanded={quickOpen}
+                      aria-label="Respostas rápidas" title="Respostas rápidas" onClick={() => void openQuickReplies()}>
+                      <MessageSquareQuote />
                     </Button>
-                    <Button type="button" variant="outline" size="sm" disabled={pending || contact?.botsDisabled === true} title={contact?.botsDisabled ? "Bots desativados para este contato" : "Enviar um bot salvo"} aria-expanded={botsOpen} onClick={() => void openBots()}>
-                      Bots
-                    </Button>
-                    {data?.contractingForm ? (
-                      <Button type="button" variant="outline" size="sm" disabled={pending || !contact} onClick={() => void sendArtes()}>
-                        Artes
-                      </Button>
-                    ) : null}
-                    {data?.contractingForm ? (
-                      <Button type="button" variant="outline" size="sm" disabled={pending || !contact} onClick={() => void sendProposta()}>
-                        Proposta
-                      </Button>
-                    ) : null}
-                    {data?.contractingForm ? (
-                      <Button type="button" variant="outline" size="sm" disabled={pending || !contact} onClick={() => void sendMinuta()}>
-                        Minuta
-                      </Button>
-                    ) : null}
-                    {data?.contractingForm ? (
-                      <Button type="button" variant="outline" size="sm" disabled={pending || !contact} onClick={() => void sendForm()}>
-                        Form
-                      </Button>
-                    ) : null}
-                    {data?.contractingForm ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={pending || !contact}
-                        onClick={() => {
-                          setSignatureError("");
-                          setSignatureTermDays(90);
-                          setSignatureOpen(true);
-                        }}
-                      >
-                        Assinatura Ctt
-                      </Button>
-                    ) : null}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button type="button" variant="ghost" size="icon" disabled={pending}
+                          aria-label="Ferramentas" title="Ferramentas" onClick={() => {
+                            setMediaOpen(false);
+                            setBotsOpen(false);
+                            setQuickOpen(false);
+                          }}>
+                          <Wrench />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" side="top" className="w-56 rounded-xl">
+                        <DropdownMenuItem disabled={pending || contact?.botsDisabled === true}
+                          onSelect={() => void openBots()}>
+                          <Bot /> {contact?.botsDisabled ? "Bots desativados" : "Bots"}
+                        </DropdownMenuItem>
+                        {data?.contractingForm && (
+                          <>
+                            <DropdownMenuItem disabled={pending || !contact} onSelect={() => void sendArtes()}>
+                              <Palette /> Artes
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled={pending || !contact} onSelect={() => void sendProposta()}>
+                              <FileText /> Proposta
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled={pending || !contact} onSelect={() => void sendMinuta()}>
+                              <ScrollText /> Minuta
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled={pending || !contact} onSelect={() => void sendForm()}>
+                              <FormInput /> Formulário
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled={pending || !contact} onSelect={() => {
+                              setSignatureError("");
+                              setSignatureTermDays(90);
+                              setSignatureOpen(true);
+                            }}>
+                              <FileSignature /> Assinatura de contrato
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
+                  <textarea
+                    ref={composerRef}
+                    value={draft}
+                    onChange={(event) => {
+                      const sent = lastSent.current;
+                      const next = composerDraftChange(event.target.value, sent);
+                      if (next !== event.target.value) event.target.value = next;
+                      if (sent && next.trim() !== sent.trim()) lastSent.current = "";
+                      setDraft(next);
+                    }}
+                    onPaste={(event) => {
+                      const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"));
+                      if (!files.length) return;
+                      event.preventDefault();
+                      queueComposerFiles(files, "image");
+                    }}
+                    onKeyDown={(event) => {
+                      if (recording || event.nativeEvent.isComposing) return;
+                      const enter = event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter";
+                      if (enter && !event.shiftKey && !pending && attachments.length && !event.currentTarget.value.trim()) {
+                        event.preventDefault();
+                        void sendComposer();
+                        return;
+                      }
+                      if (!composerSendsOnEnter({ key: event.key, code: event.code, shiftKey: event.shiftKey, pending, text: event.currentTarget.value })) return;
+                      event.preventDefault();
+                      void sendComposer();
+                    }}
+                    placeholder="Escreva uma mensagem…"
+                    aria-label="Resposta"
+                    rows={1}
+                    title="Shift + Enter para nova linha"
+                  />
                   <div className="composer-submit">
                     <Button
                       type="button"
@@ -2306,9 +2429,9 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                     >
                       {recording ? <Square /> : <Mic />}
                     </Button>
-                    <Button type="submit" disabled={pending || recording || (!draft.trim() && !attachments.length)}>
-                      <Send />
-                      Enviar
+                    <Button type="submit" className="inbox-brand-action" aria-label="Enviar" title="Enviar" disabled={pending || recording || (!draft.trim() && !attachments.length)}>
+                      <SendHorizontal />
+                      <span className="sr-only">Enviar</span>
                     </Button>
                   </div>
                 </footer>
@@ -2319,8 +2442,9 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
             </>
           ) : (
             <div className="chat-empty">
-              <h2>Conecte um WhatsApp para começar</h2>
-              <p>O QR Code fica no menu Conexão.</p>
+              <MessageSquare size={28} />
+              <h2>{!data ? "Carregando conversas…" : data.connections.length ? "Selecione uma conversa" : "Conecte um WhatsApp para começar"}</h2>
+              <p>{data?.connections.length ? "Escolha um contato na lista para abrir o atendimento." : data ? "O QR Code fica no menu Conexão." : ""}</p>
             </div>
           )}
         </section>
@@ -2555,20 +2679,21 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
             </form>
           </DialogContent>
         </Dialog>
-        <ContactRecord
-          contactId={contact?.id ?? ""}
-          tick={savedMedia}
-          meetingTick={meetingTick}
-          showMeetings={data?.contractingForm === true}
-          preview={contact ? { name: contact.name, phone: contact.phone, avatarUrl: contact.avatarUrl } : null}
-          onRenamed={(contactId, name) =>
-            setData((current) =>
-              current
-                ? { ...current, contacts: current.contacts.map((item) => (item.id === contactId ? { ...item, name } : item)) }
-                : current,
-            )
-          }
-        />
+        {wideInbox ? (
+          <div className="inbox-record" hidden={!showRecord}>
+            <header>Ficha do contato
+              <button type="button" aria-label="Fechar ficha" onClick={() => setRecordOpen(false)}><X size={16} /></button>
+            </header>
+            {record}
+          </div>
+        ) : (
+          <Sheet open={showRecord} onOpenChange={setRecordOpen}>
+            <SheetContent side="right" className="chatbot-app live-inbox inbox-sheet" aria-describedby={undefined}>
+              <SheetTitle>Ficha do contato</SheetTitle>
+              {record}
+            </SheetContent>
+          </Sheet>
+        )}
       </div>
     </main>
   );

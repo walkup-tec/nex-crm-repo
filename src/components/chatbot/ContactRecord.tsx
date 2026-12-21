@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Circle, Copy } from "lucide-react";
+import { Check, ChevronDown, BadgeCheck, FileText, MessageCircle, NotebookPen, Package, Tags, Funnel, Smartphone, UserRound, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,7 @@ import {
 import { contractingFormUrl } from "@/lib/contracting";
 import { applyMask, documentDigits, rgDigits } from "@/lib/masks";
 import { LeadMeetings } from "@/components/chatbot/CalendarMeetings";
-import { clientPhoneLabel, contactExtraDataCount, leadOriginChoices, leadOriginValue, messageClock, negotiatedCents, negotiatedLabel, savedMediaTitle, tagInk, type ChatbotContactProfile, type LeadOriginChoice } from "@/lib/chatbot-evo";
+import { clientPhoneLabel, contactExtraDataCount, leadOriginChoices, leadOriginValue, messageClock, negotiatedCents, negotiatedLabel, savedMediaTitle, type ChatbotContactProfile, type LeadOriginChoice } from "@/lib/chatbot-evo";
 
 const contactProfileCache = new Map<string, ChatbotContactProfile>();
 let leadOriginsCache: LeadOriginChoice[] | null = null;
@@ -164,9 +164,9 @@ function ExtraCount({ count, label }: { count: number; label: string }) {
 
 function ProfileAvatar({ name, avatarUrl }: { name: string; avatarUrl: string }) {
   const [hidden, setHidden] = useState(false);
-  const initials = (name || "?").slice(0, 2).toUpperCase();
+  const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "?";
   useEffect(() => setHidden(false), [avatarUrl]);
-  if (!avatarUrl || hidden) return <span className="avatar">{initials}</span>;
+  if (!avatarUrl || hidden) return <span className="avatar" data-tone={name.length % 5}>{initials}</span>;
   return (
     <span className="avatar">
       <img src={avatarUrl} alt="" referrerPolicy="no-referrer" onError={() => setHidden(true)} />
@@ -186,7 +186,7 @@ export function ContactRecord({
   tick: number;
   meetingTick?: number;
   showMeetings?: boolean;
-  preview: { name: string; phone: string; avatarUrl: string } | null;
+  preview: { name: string; phone: string; avatarUrl: string; channel?: string; agent?: string } | null;
   onRenamed: (contactId: string, name: string) => void;
 }) {
   const [profile, setProfile] = useState<ChatbotContactProfile | null>(null);
@@ -211,6 +211,7 @@ export function ContactRecord({
   const [extraOpen, setExtraOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [idCopied, setIdCopied] = useState(false);
+  const [copiedPhone, setCopiedPhone] = useState("");
   const [contractingUrl, setContractingUrl] = useState("");
   const [mediaOpen, setMediaOpen] = useState(false);
   const [registering, setRegistering] = useState(false);
@@ -605,7 +606,7 @@ export function ContactRecord({
                 <span className="contact-name">{preview.name}</span>
               </section>
               <section className="contact-section">
-                <h3>WhatsApp</h3>
+                <h3><MessageCircle />WhatsApp</h3>
                 <p className="contact-phone">{clientPhoneLabel(preview.phone) || preview.phone}</p>
               </section>
             </>
@@ -650,9 +651,19 @@ export function ContactRecord({
               {profile.contractSigned ? (
                 <div className="contact-signed-block">
                   <p className="contact-signed">
-                    <Circle fill="currentColor" strokeWidth={0} />
-                    Ctt Assinado
+                    <BadgeCheck />
+                    Contrato assinado
                   </p>
+                </div>
+              ) : null}
+            </div>
+            <div className="inbox-meta">
+              {preview?.channel && <span><Smartphone />{preview.channel}</span>}
+              {preview?.agent && <span><UserRound />{preview.agent}</span>}
+            </div>
+            {profile.contractSigned && (
+              <div className="contact-reference">
+                <small><FileText size={12} />ID do contato</small>
                   <p className="contact-signed-id">
                     <span>{profile.id}</span>
                     <button
@@ -668,16 +679,24 @@ export function ContactRecord({
                       {idCopied ? <Check /> : <Copy />}
                     </button>
                   </p>
-                </div>
-              ) : null}
-            </div>
+              </div>
+            )}
           </section>
           <section className="contact-section">
-            <h3>WhatsApp</h3>
-            <p className="contact-phone">{clientPhoneLabel(profile.phone) || profile.phone}</p>
+            <h3><MessageCircle />WhatsApp</h3>
+            <p className="contact-phone">{clientPhoneLabel(profile.phone) || profile.phone}
+              <button type="button" aria-label="Copiar WhatsApp" onClick={() => {
+                void navigator.clipboard.writeText(profile.phone).then(() => {
+                  setCopiedPhone(profile.phone);
+                  window.setTimeout(() => setCopiedPhone(""), 1600);
+                }).catch(() => setCopiedPhone(""));
+              }}>
+                {copiedPhone === profile.phone ? <Check /> : <Copy />}
+              </button>
+            </p>
           </section>
           <section className="contact-section">
-            <h3>Observação</h3>
+            <h3><NotebookPen />Observação<small>{noteDraft.length}/300</small></h3>
             <textarea
               ref={noteRef}
               className="contact-note-field"
@@ -689,11 +708,10 @@ export function ContactRecord({
               onChange={(event) => setNoteDraft(event.target.value.slice(0, 300))}
               onBlur={() => void saveNote()}
             />
-            <p className="contact-note-count">{noteDraft.length}/300</p>
           </section>
           {showMeetings ? <LeadMeetings leadId={profile.id} tick={meetingTick} /> : null}
           <section className="contact-section">
-            <h3>Produtos e serviços</h3>
+            <h3><Package />Produtos e serviços</h3>
             {profile.catalogReady && profile.products.length ? (
               <div className="contact-choices">
                 {profile.products.map((item) => (
@@ -737,22 +755,7 @@ export function ContactRecord({
             </section>
           ) : null}
           <section className="contact-section">
-            <h3>Kanban</h3>
-            {profile.stageReady ? (
-              <select className="contact-stage" aria-label="Etapa do kanban" value={profile.stage} disabled={savingLinks} onChange={(event) => void saveStage(event.target.value)}>
-                <option value="">Sem etapa</option>
-                {(profile.stage && !profile.stages.includes(profile.stage) ? [...profile.stages, profile.stage] : profile.stages).map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <p>A etapa do kanban ainda não está disponível.</p>
-            )}
-          </section>
-          <section className="contact-section">
-            <h3>Etiquetas</h3>
+            <h3><Tags />Etiquetas</h3>
             {profile.catalogReady && profile.tags.length ? (
               <div className="contact-tags">
                 {profile.tags.map((item) => (
@@ -761,7 +764,7 @@ export function ContactRecord({
                     type="button"
                     className={`tag-chip${item.selected ? " selected" : ""}`}
                     aria-pressed={item.selected}
-                    style={item.selected ? { background: item.color, color: tagInk(item.color), borderColor: item.color } : { color: item.color, borderColor: item.color }}
+                    style={{ "--tag-color": item.color } as React.CSSProperties}
                     onClick={() => void toggleTag(item.id)}
                   >
                     {item.name}
@@ -773,6 +776,22 @@ export function ContactRecord({
                 {profile.catalogReady ? "Nenhuma etiqueta cadastrada. " : "O cadastro de etiquetas ainda não está disponível. "}
                 <Link to="/chatbot/configuracoes" hash="etiquetas">Abrir Etiquetas</Link>
               </p>
+            )}
+          </section>
+          <div className="contact-divider"><Funnel size={13} />Funil de atendimento</div>
+          <section className="contact-section">
+            <h3 className="inbox-stage"><Funnel />{profile.stage || "Kanban"}</h3>
+            {profile.stageReady ? (
+              <select className="contact-stage" aria-label="Etapa do kanban" value={profile.stage} disabled={savingLinks} onChange={(event) => void saveStage(event.target.value)}>
+                <option value="">Sem etapa</option>
+                {(profile.stage && !profile.stages.includes(profile.stage) ? [...profile.stages, profile.stage] : profile.stages).map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p>A etapa do kanban ainda não está disponível.</p>
             )}
           </section>
           <section className="contact-section">

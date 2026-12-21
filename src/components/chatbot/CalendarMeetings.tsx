@@ -248,7 +248,7 @@ export function LeadMeetings({ leadId, tick }: { leadId: string; tick: number })
   if (!visible.length && !note) return null;
   return (
     <section className="contact-section contact-meetings">
-      <h3>Reuniões</h3>
+      <h3><CalendarDays />Reuniões</h3>
       {note ? <p className="composer-error">{note}</p> : null}
       {visible.length ? (
         <MeetingCards

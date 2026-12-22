@@ -33,3 +33,9 @@ assert.deepEqual(
 );
 
 console.log("inbox poll notice ok");
+
+const first = { id: "bot", createdAt: "2026-01-01T10:01:00.000Z" };
+const opened = absorbInboxThreadUpdates([], [first]);
+assert.deepEqual(opened, [first]);
+assert.deepEqual(absorbInboxThreadUpdates(opened, [first]), [first]);
+assert.deepEqual(mergeInboxThreadMessages([], opened), [first]);

@@ -569,7 +569,8 @@ export function mergeInboxThreadMessages<T extends { id: string; createdAt: stri
 
 /** Atualiza o fio aberto com mensagens novas/alteradas do poll, sem puxar histórico antigo. */
 export function absorbInboxThreadUpdates<T extends { id: string; createdAt: string }>(current: T[], incoming: T[]) {
-  if (!current.length || !incoming.length) return current;
+  if (!incoming.length) return current;
+  if (!current.length) return mergeInboxThreadMessages(current, incoming);
   const newest = current[current.length - 1]?.createdAt ?? "";
   const known = new Set(current.map((item) => item.id));
   const relevant = incoming.filter((item) => known.has(item.id) || item.createdAt >= newest);

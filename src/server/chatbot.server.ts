@@ -549,7 +549,7 @@ export async function listChatbotConversationMessages(
   const messageRows = await rows(query);
   const hasMore = messageRows.length > pageSize;
   const page = messageRows.slice(0, pageSize);
-  const savedMedia = await savedMessageIds(organizationId);
+  const savedMedia = page.length ? await savedMessageIds(organizationId) : new Set<string>();
   return {
     messages: [...page].reverse().filter(inboxMessageVisible).map((row) => mapInboxMessage(row, savedMedia)),
     hasMore,
@@ -2238,7 +2238,7 @@ async function refreshWhatsappName(organizationId: string, contactId: string, ph
   await table("chatbot_contacts").update({ name: next }).eq("id", contactId).eq("organization_id", organizationId);
 }
 
-async function contactIdForMessage(organizationId: string, phone: string, name: string, rename = true) {
+async function contactIdForMessage(organizationId: string, phone: string, name: string, rename = true, manual = false) {
   const known = await rows(table("chatbot_contacts").select("id, phone").eq("organization_id", organizationId));
   const found = known.find((row) => sameChatbotContact(cell(row, "phone"), phone));
   if (found) {
@@ -2246,7 +2246,7 @@ async function contactIdForMessage(organizationId: string, phone: string, name: 
     return cell(found, "id");
   }
   const created = await table("chatbot_contacts")
-    .insert({ organization_id: organizationId, name, phone })
+    .insert({ organization_id: organizationId, name, phone, ...(manual ? { bots_disabled: true } : {}) })
     .select("id")
     .maybeSingle();
   if (created.data) return cell(created.data, "id");
@@ -4356,7 +4356,7 @@ export async function startChatbotConversation(userId: string, input: { name: st
   await assertConnectionAccess(userId, organizationId, admin, cell(connection, "id"), "Esse canal não pertence a uma equipe sua.");
   const ready = cell(connection, "status") === "connected" ? connection : await promoteOpenConnection(connection);
   if (cell(ready, "status") !== "connected") fail("Conecte o canal de WhatsApp antes de iniciar a conversa.");
-  const contactId = await contactIdForMessage(organizationId, phone, name, false);
+  const contactId = await contactIdForMessage(organizationId, phone, name, false, true);
   if (!contactId) fail("Não foi possível criar o contato.");
   const [existing, owner, mms] = await Promise.all([
     table("chatbot_conversations")
@@ -4406,6 +4406,7 @@ export async function startChatbotConversation(userId: string, input: { name: st
     if (credited.error && !/stage_set_by/i.test(credited.error.message)) fail(schemaMessage(credited.error.message));
   }
   let conversationId = cell(existing.data, "id");
+  let newConversation = false;
   if (conversationId) {
     const updated = await assignConversation(conversationId, organizationId, userId, {
       status: "active",
@@ -4429,6 +4430,7 @@ export async function startChatbotConversation(userId: string, input: { name: st
       created = await table("chatbot_conversations").insert(withoutCredit).select("id").maybeSingle();
     }
     conversationId = cell(created.data, "id");
+    newConversation = Boolean(conversationId);
     if (!conversationId && duplicate(created.error)) {
       const again = await table("chatbot_conversations")
         .select("id, assignee_id")
@@ -4443,7 +4445,7 @@ export async function startChatbotConversation(userId: string, input: { name: st
       fail(schemaMessage(created.error?.message ?? ""));
     }
   }
-  return { conversationId, contactId, botsDisabled: owner.data["bots_disabled"] === true };
+  return { conversationId, contactId, newConversation, botsDisabled: owner.data["bots_disabled"] === true };
 }
 
 export async function renameChatbotContact(userId: string, contactId: string, name: string) {
@@ -4595,7 +4597,6 @@ export async function setChatbotContactOrigin(userId: string, contactId: string,
 
 export async function setChatbotContactBots(userId: string, contactId: string, disabled: boolean) {
   const { organizationId } = await membership(userId, "inbox");
-  await ownedContact(organizationId, contactId);
   const updated = await table("chatbot_contacts")
     .update({ bots_disabled: disabled })
     .eq("id", contactId)
@@ -5138,7 +5139,7 @@ async function savedFlowById(organizationId: string, flowId: string) {
 
 async function executeConversationFlowOnce(connection: Record<string, unknown>, organizationId: string, conversationId: string, contactId: string, text: string, manualFlowId = "") {
   const connectionId = cell(connection, "id");
-  const allActive = await loadActiveFlows(organizationId);
+  const allActive = manualFlowId ? [] : await loadActiveFlows(organizationId);
   const active = flowsForConnection(allActive, connectionId);
   if (!active.length && allActive.length) {
     console.info("nex.chatbot.flow_skip", {
@@ -5150,9 +5151,8 @@ async function executeConversationFlowOnce(connection: Record<string, unknown>, 
     });
   }
   const manualFlow = manualFlowId ? await savedFlowById(organizationId, manualFlowId) : null;
-  if (manualFlow && !flowMatchesConnection(manualFlow, connectionId)) {
-    return { sent: false, owned: false };
-  }
+  if (manualFlowId && !manualFlow) fail("Esse bot não está salvo.");
+  if (manualFlow && !flowMatchesConnection(manualFlow, connectionId)) fail("Esse bot pertence a outro canal.");
   const flows = manualFlow && !active.some((flow) => flow.id === manualFlow.id) ? [...active, manualFlow] : [...active];
   const stored = await table("chatbot_flow_runs").select("flow_id, node_id, status, wait_until, last_answer, updated_at").eq("conversation_id", conversationId).maybeSingle();
   const storedRow = stored.error && /updated_at/i.test(stored.error.message)
@@ -5161,7 +5161,7 @@ async function executeConversationFlowOnce(connection: Record<string, unknown>, 
   if (storedRow.error && /schema cache|does not exist|PGRST205/i.test(storedRow.error.message)) return { sent: false, owned: false };
   const storedRun = readFlowRun(storedRow.data);
   const storedAt = Date.parse(cell(storedRow.data, "updated_at"));
-  if (storedRun && !flows.some((flow) => flow.id === storedRun.flowId)) {
+  if (!manualFlowId && storedRun && !flows.some((flow) => flow.id === storedRun.flowId)) {
     const saved = await savedFlowById(organizationId, storedRun.flowId);
     if (saved) flows.push(saved);
   }
@@ -5170,7 +5170,7 @@ async function executeConversationFlowOnce(connection: Record<string, unknown>, 
   const delayed = storedRun?.status === "delay" && flows.some((flow) =>
     flow.id === storedRun.flowId && flow.graph.nodes.some((node) => node.id === storedRun.nodeId && node.label === "Tempo de espera"),
   );
-  const hasOutbound = delayed || await conversationHasOutbound(conversationId);
+  const hasOutbound = manual || delayed || await conversationHasOutbound(conversationId);
   if (freshRunBlocksResend({ manual, hasOutbound, updatedAt: Number.isFinite(storedAt) ? storedAt : null, now: Date.now() })) {
     return { sent: false, owned: true, plannedSend: false };
   }
@@ -5404,11 +5404,15 @@ export async function previewChatbotFlow(userId: string, input: { name: string; 
 
 export async function startChatbotFlow(userId: string, conversationId: string, flowId: string) {
   const { organizationId, conversation } = await requireVisibleConversation(userId, conversationId);
+  if (!flowId?.trim()) fail("Selecione um bot salvo.");
   const contactId = cell(conversation, "contact_id");
-  if (await contactBotsDisabled(organizationId, contactId)) fail("Os bots estão desativados para este contato.");
-  const connection = await ownedConnection(organizationId, cell(conversation, "connection_id"));
-  const saved = await savedFlowById(organizationId, flowId);
-  if (!saved) fail("Esse bot não está salvo.");
+  const [contact, connection] = await Promise.all([
+    table("chatbot_contacts").select("bots_disabled").eq("id", contactId).eq("organization_id", organizationId).maybeSingle(),
+    ownedConnection(organizationId, cell(conversation, "connection_id")),
+  ]);
+  if (contact.error || !contact.data) fail("Não foi possível verificar a autorização dos bots deste contato.");
+  if (contact.data["bots_disabled"] !== false) fail("Os bots estão desativados para este contato.");
+  if (cell(connection, "status") !== "connected") fail("Conecte o WhatsApp deste atendimento antes de enviar o bot.");
   const started = await executeConversationFlow(connection, organizationId, conversationId, contactId, "", flowId);
   if (!started) fail("Esse bot não tem uma ação ligada ao gatilho.");
   const notice = manualFlowNotice({ plannedSend: started.plannedSend === true, delivered: started.sent, owned: started.owned });

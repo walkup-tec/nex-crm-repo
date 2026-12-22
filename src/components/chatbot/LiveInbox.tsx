@@ -506,6 +506,9 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
   const [dropActive, setDropActive] = useState(false);
   const [savedMedia, setSavedMedia] = useState(0);
   const historyLoadingRef = useRef(false);
+  const emptyConversation = useRef("");
+  const beforeCreation = useRef(0);
+  const historyVersion = useRef(0);
   const [lane, setLane] = useState<InboxTab>("atendimento");
   const [newOpen, setNewOpen] = useState(false);
   const [newName, setNewName] = useState("");
@@ -579,7 +582,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
         snapshotRequest.current = requestId;
         let result: Awaited<ReturnType<typeof chatbotSnapshotFn>>;
         try {
-          result = await chatbotSnapshotFn();
+          result = await chatbotSnapshotFn({ signal: AbortSignal.timeout(20000) });
         } catch (error) {
           if (!acceptSnapshot(requestId, appliedSnapshot.current)) continue;
           appliedSnapshot.current = requestId;
@@ -595,6 +598,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
           continue;
         }
         const openId = selectedRef.current;
+        if (requestId <= beforeCreation.current) continue;
         // Só consultas iniciadas após a resposta da gravação podem substituir o pino.
         const pins = pendingPins.current;
         for (const [id, pin] of pins) {
@@ -786,28 +790,28 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
     setHistoryHasMore(false);
     setHistoryLoading(false);
     historyLoadingRef.current = false;
+    const version = ++historyVersion.current;
     if (!selected) return;
-    let cancelled = false;
-    stickToBottom.current = true;
+    const empty = emptyConversation.current === selected;
+    emptyConversation.current = "";
+    if (empty) return;
     setHistoryLoading(true);
     historyLoadingRef.current = true;
     void listChatbotConversationMessagesFn({
       data: { conversationId: selected, limit: inboxHistoryInitial },
+      signal: AbortSignal.timeout(15000),
     }).then((result) => {
-      if (cancelled) return;
+      if (version !== historyVersion.current || !result.ok) return;
+      setThreadMessages(current => mergeInboxThreadMessages(result.data.messages, current));
+      setHistoryHasMore(result.data.hasMore);
+    }).catch(() => {
+      if (version === historyVersion.current) setMessage("Não foi possível consultar o histórico.");
+    }).finally(() => {
+      if (version !== historyVersion.current) return;
       historyLoadingRef.current = false;
       setHistoryLoading(false);
-      if (!result.ok) {
-        setThreadMessages([]);
-        setHistoryHasMore(false);
-        return;
-      }
-      setThreadMessages(result.data.messages);
-      setHistoryHasMore(result.data.hasMore);
     });
-    return () => {
-      cancelled = true;
-    };
+    return () => { historyVersion.current++; };
   }, [selected]);
 
   useEffect(() => {
@@ -825,11 +829,15 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
     historyLoadingRef.current = true;
     setHistoryLoading(true);
     const beforeCreatedAt = threadMessages[0]?.createdAt ?? "";
+    const version = historyVersion.current;
     const result = await listChatbotConversationMessagesFn({
       data: { conversationId: selected, beforeCreatedAt, limit: inboxHistoryPage },
-    });
+      signal: AbortSignal.timeout(15000),
+    }).catch(() => null);
+    if (version !== historyVersion.current) return;
     historyLoadingRef.current = false;
     setHistoryLoading(false);
+    if (!result) return;
     if (!result.ok) {
       setHistoryHasMore(false);
       return;
@@ -1075,11 +1083,14 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
   async function toggleBots(contactId: string, disabled: boolean) {
     if (blockingBots) return;
     setBlockingBots(true);
-    const result = await setChatbotContactBotsFn({ data: { contactId, disabled } }).catch(() => ({
+    // Repetir o mesmo estado é seguro. Nunca inverta novamente na recuperação.
+    const save = () => setChatbotContactBotsFn({ data: { contactId, disabled }, signal: AbortSignal.timeout(12000) });
+    const result = await save().catch(() => save()).catch(() => ({
       ok: false as const, message: "Não foi possível confirmar a alteração dos bots deste contato.",
     }));
     setBlockingBots(false);
     if (!result.ok) {
+      void load();
       setMessage(result.message);
       return;
     }
@@ -1168,16 +1179,27 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
   }
 
   async function startBot(flowId: string) {
-    if (!selected || sending.current || contact?.botsDisabled) return;
+    if (!selected || sending.current || blockingBots || contact?.botsDisabled) return;
     sending.current = true;
     setBotsOpen(false);
     setPending(true);
+    const version = historyVersion.current;
     try {
-      const result = await startChatbotFlowFn({ data: { conversationId: selected, flowId } });
-      setMessage(result.ok ? "Bot enviado nesta conversa." : result.message);
+      const result = await startChatbotFlowFn({ signal: AbortSignal.timeout(120000), data: { conversationId: selected, flowId } });
+      if (selectedRef.current === selected) setMessage(result.ok ? "Bot enviado nesta conversa." : result.message);
     } catch {
-      setMessage("Não foi possível confirmar o envio. Confira o histórico.");
+      if (selectedRef.current === selected) setMessage("Não foi possível confirmar o envio. Confira o histórico.");
     } finally {
+      // A consulta geral pode estar em andamento ou não incluir esta conversa.
+      if (selectedRef.current === selected) {
+        void listChatbotConversationMessagesFn({
+          data: { conversationId: selected, limit: inboxHistoryInitial },
+          signal: AbortSignal.timeout(15000),
+        }).then(result => {
+          if (!result.ok || version !== historyVersion.current || selectedRef.current !== selected) return;
+          setThreadMessages(current => mergeInboxThreadMessages(current, result.data.messages));
+        }).catch(() => { /* A atualização periódica continua ativa. */ });
+      }
       void load();
       sending.current = false;
       setPending(false);
@@ -1878,6 +1900,8 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
       return;
     }
     const attendant = data?.conversations.find((item) => item.mine && item.assigneeName.trim())?.assigneeName ?? "";
+    beforeCreation.current = snapshotRequest.current;
+    emptyConversation.current = result.data.newConversation ? result.data.conversationId : "";
     pendingOpen.current = result.data.conversationId;
     selectedRef.current = result.data.conversationId;
     setSelected(result.data.conversationId);
@@ -2133,7 +2157,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                       aria-pressed={!contact.botsDisabled}
                       aria-busy={blockingBots}
                       title={contact.botsDisabled ? "Bots desativados · Clique para reativar" : "Bots ativos · Clique para desativar"}
-                      disabled={blockingBots}
+                      disabled={blockingBots || pending}
                       onClick={() => void toggleBots(contact.id, !contact.botsDisabled)}
                     >
                       <Bot size={16} aria-hidden="true" />
@@ -2162,7 +2186,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                           <CalendarDays /> Agendar reunião
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuItem disabled={blockingBots || !contact}
+                      <DropdownMenuItem disabled={blockingBots || pending || !contact}
                         onSelect={() => { if (contact) void toggleBots(contact.id, !contact.botsDisabled); }}>
                         <Bot /> {contact?.botsDisabled ? "Reativar bots deste contato" : "Desativar bots deste contato"}
                       </DropdownMenuItem>
@@ -2442,7 +2466,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start" side="top" className="w-56 rounded-xl">
-                        <DropdownMenuItem disabled={pending || contact?.botsDisabled === true}
+                        <DropdownMenuItem disabled={pending || blockingBots || contact?.botsDisabled === true}
                           onSelect={() => void openBots()}>
                           <Bot /> {contact?.botsDisabled ? "Bots desativados" : "Bots"}
                         </DropdownMenuItem>

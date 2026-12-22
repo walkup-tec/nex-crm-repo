@@ -10,7 +10,7 @@ import {
 import { pixQrPayload } from "@/lib/finance-access";
 import { readCoraInvoice } from "@/server/cora.server";
 import { sendBillingNoticeEmail } from "@/server/mail.server";
-import { probeFinanceEvolution, sendFinanceWhatsapp } from "@/server/evo.server";
+import { financeOffline, sendFinanceWhatsapp } from "@/server/evo.server";
 
 const kinds = new Set<BillingNoticeKind>(["before_7", "before_3", "due", "after_1", "after_3", "after_5"]);
 let running = false;
@@ -31,7 +31,6 @@ type NoticeRow = {
 export function startBillingNoticeRunner() {
   if (started) return;
   started = true;
-  void probeFinanceEvolution().catch(() => null);
   const tick = () => {
     if (shuttingDown()) return;
     void runBillingNotices().catch((error: unknown) => {
@@ -228,7 +227,7 @@ async function deliverNotice(notice: NoticeRow, today: string) {
       if (!/não está no WhatsApp|Telefone financeiro inválido/i.test(sent.error || "")) break;
     }
     if (!sent.ok) {
-      const retryLater = sent.error === "Nenhuma instância do WhatsApp financeiro está conectada.";
+      const retryLater = sent.error === financeOffline;
       await finishNotice(notice.id, {
         status: retryLater ? "pending" : "failed",
         error: sent.error || "O WhatsApp não confirmou a mensagem.",

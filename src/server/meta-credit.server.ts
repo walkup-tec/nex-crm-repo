@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { normalizeBalanceLink } from "@/lib/balance-link";
 import {
+  isLowMetaBalance,
   dueLowBalanceFollowup,
   lowBalanceAlertStamp,
   lowBalanceAlreadyDelivered,
@@ -791,6 +792,47 @@ async function runCreditScan() {
 export async function refreshMasterMetaCredits(userId: string) {
   await requireMaster(userId);
   return scanMetaCreditBalancesAndAlert();
+}
+
+const manualAlerts = new Set<string>();
+
+export async function sendMasterLowBalanceAlert(userId: string, organizationId: string, accountId: string) {
+  await requireMaster(userId);
+  if (manualAlerts.has(organizationId)) fail("Já existe um envio em andamento para este cliente.");
+  manualAlerts.add(organizationId);
+  try {
+    const [account, client, profiles] = await Promise.all([
+      selectedAccount(organizationId),
+      supabaseAdmin.from("organizations").select("status, responsible_phone, finance_phone, responsible_name, legal_name")
+        .eq("id", organizationId).maybeSingle(),
+      supabaseAdmin.from("profiles").select("id, is_blocked").eq("organization_id", organizationId),
+    ]);
+    if (!account || account.external_account_id.replace(/^act_/i, "") !== accountId) {
+      fail("A conta selecionada mudou. Atualize a lista.");
+    }
+    if (!account.last_synced_at || account.balance_cents == null || !isLowMetaBalance(Number(account.balance_cents))) {
+      fail("Saldo baixo não confirmado. Atualize a lista.");
+    }
+    if (client.error || profiles.error) fail("Não foi possível verificar o cadastro do cliente.");
+    const org = client.data;
+    if (!org || (org.status !== "active" && org.status !== "overdue")) fail("Cliente inativo.");
+    const people = profiles.data ?? [];
+    if (people.some(person => person.is_blocked)) {
+      const roles = await supabaseAdmin.from("user_roles").select("user_id")
+        .eq("role", "client_admin").in("user_id", people.map(person => person.id));
+      if (roles.error) fail("Não foi possível verificar os administradores do cliente.");
+      const admins = new Set(roles.data?.map(role => role.user_id));
+      if (admins.size && !people.some(person => admins.has(person.id) && !person.is_blocked)) fail("Cliente bloqueado.");
+    }
+    const phone = await alertPhone(organizationId, org.responsible_phone, org.finance_phone);
+    if (!phone) fail("Cliente sem telefone válido para WhatsApp.");
+    // O envio manual não altera o ciclo de lembretes automáticos.
+    const sent = await sendLowBalanceWhatsapp(phone, org.responsible_name?.trim() || org.legal_name || "");
+    if (!sent) fail("A WAHA não confirmou o envio. Verifique a conversa antes de tentar novamente.");
+    return { sent: true };
+  } finally {
+    manualAlerts.delete(organizationId);
+  }
 }
 
 export async function setMasterBalance(userId: string, organizationId: string, accountId: string, cents: number) {

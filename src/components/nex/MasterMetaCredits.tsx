@@ -4,6 +4,7 @@ import {
   Ban,
   Check,
   Coins,
+  MessageCircle,
   Pencil,
   Copy,
   CreditCard,
@@ -33,7 +34,7 @@ import { listClientsFn } from "@/lib/clients.functions";
 import { isLowMetaBalance, lowBalanceLimitCents } from "@/lib/low-balance";
 import type { MetaPeriod } from "@/lib/meta-access";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { refreshMasterMetaCreditsFn, setMasterBalanceFn } from "@/lib/meta-credit.functions";
+import { refreshMasterMetaCreditsFn, sendMasterLowBalanceAlertFn, setMasterBalanceFn } from "@/lib/meta-credit.functions";
 import { cn } from "@/lib/utils";
 
 type CreditStatus = "ok" | "low" | "empty" | "unknown";
@@ -136,6 +137,27 @@ export function MasterMetaCredits() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
   const [copiedId, setCopiedId] = useState("");
+
+  const [sendingAlerts, setSendingAlerts] = useState<Set<string>>(() => new Set());
+  const [alertResult, setAlertResult] = useState<Record<string, string>>({});
+
+  async function sendAlert(row: CreditRow) {
+    const id = row.clientId;
+    if (sendingAlerts.has(id)) return;
+    setSendingAlerts(current => new Set(current).add(id));
+    try {
+      const result = await sendMasterLowBalanceAlertFn({ data: { organizationId: id, accountId: row.accountId } });
+      setAlertResult(current => ({ ...current, [id]: result.ok ? "Enviado" : result.message }));
+    } catch {
+      setAlertResult(current => ({ ...current, [id]: "Sem confirmação. Confira a conversa antes de reenviar." }));
+    } finally {
+      setSendingAlerts(current => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }
+  }
 
   const [editing, setEditing] = useState<CreditRow | null>(null);
   const [amount, setAmount] = useState("");
@@ -453,24 +475,25 @@ export function MasterMetaCredits() {
                 <th className="px-4 py-3 font-medium">Dias estimados</th>
                 <th className="px-4 py-3 font-medium">Status</th>
                 <th className="px-5 py-3 font-medium">Cliente</th>
+                <th className="px-4 py-3 font-medium">WhatsApp</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-400/10">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className={`px-5 py-8 text-center ${dashMuted}`}>
+                  <td colSpan={8} className={`px-5 py-8 text-center ${dashMuted}`}>
                     Carregando contas…
                   </td>
                 </tr>
               ) : clients === null ? (
                 <tr>
-                  <td colSpan={7} className={`px-5 py-8 text-center ${dashMuted}`}>
+                  <td colSpan={8} className={`px-5 py-8 text-center ${dashMuted}`}>
                     A lista de contas está indisponível. Clique em “Tentar novamente”.
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className={`px-5 py-8 text-center ${dashMuted}`}>
+                  <td colSpan={8} className={`px-5 py-8 text-center ${dashMuted}`}>
                     Nenhuma conta encontrada com os filtros atuais.
                   </td>
                 </tr>
@@ -564,6 +587,22 @@ export function MasterMetaCredits() {
                         <Badge variant={row.clientActive ? "default" : "secondary"}>
                           {row.clientActive ? "Ativo" : "Inativo"}
                         </Badge>
+                      </td>
+                      <td className="px-4 py-3">
+                        {row.clientActive && row.editable && (row.creditStatus === "low" || row.creditStatus === "empty") ? (
+                          <div className="grid justify-items-start gap-1">
+                            <Button type="button" size="sm" variant="outline"
+                              aria-label={`Enviar alerta de saldo baixo para ${row.clientName} por WhatsApp`}
+                              disabled={sendingAlerts.has(row.clientId)}
+                              onClick={() => void sendAlert(row)}>
+                              <MessageCircle className="size-4" />
+                              {sendingAlerts.has(row.clientId) ? "Enviando..." : "Enviar alerta"}
+                            </Button>
+                            <span role="status" className="max-w-48 whitespace-normal text-xs">
+                              {!sendingAlerts.has(row.clientId) && alertResult[row.clientId]}
+                            </span>
+                          </div>
+                        ) : "—"}
                       </td>
                     </tr>
                   );

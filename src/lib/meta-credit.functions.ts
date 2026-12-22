@@ -64,6 +64,18 @@ export const refreshMasterMetaCreditsFn = createServerFn({ method: "POST" })
     return guard(() => refreshMasterMetaCredits(context.userId));
   });
 
+export const sendMasterLowBalanceAlertFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: { organizationId: string; accountId: string }) => {
+    if (typeof data?.organizationId !== "string" || !data.organizationId.trim() ||
+        typeof data.accountId !== "string" || !/^\d+$/.test(data.accountId)) throw new Error("Conta inválida.");
+    return data;
+  })
+  .handler(async ({ context, data }) => {
+    const { sendMasterLowBalanceAlert } = await import("@/server/meta-credit.server");
+    return guard(() => sendMasterLowBalanceAlert(context.userId, data.organizationId, data.accountId));
+  });
+
 export const setMasterBalanceFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: { organizationId: string; accountId: string; cents: number }) => {

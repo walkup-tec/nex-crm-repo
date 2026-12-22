@@ -406,7 +406,7 @@ export async function listClients(userId: string): Promise<ListedClient[]> {
       .from("invoices")
       .select("organization_id, competence, due_date, total_amount_cents, status, paid_at")
       .order("due_date", { ascending: false }),
-    supabaseAdmin.from("profiles").select("id, email, organization_id"),
+    supabaseAdmin.from("profiles").select("id, email, organization_id, is_blocked"),
     loadPromotions(),
   ]);
   if (orgError) fail(orgError.message);
@@ -446,9 +446,8 @@ export async function listClients(userId: string): Promise<ListedClient[]> {
         status: row.status as InvoiceStatus,
         paidAt: row.paid_at,
       }));
-    const access =
-      (profiles ?? []).find((row) => row.organization_id === org.id && adminIds.has(row.id)) ??
-      null;
+    const admins = (profiles ?? []).filter((row) => row.organization_id === org.id && adminIds.has(row.id));
+    const access = admins[0] ?? null;
     const balanceKnown = orgAccounts.some((row) => row.last_synced_at);
     const status = org.status as ClientStatus;
     return {
@@ -501,6 +500,7 @@ export async function listClients(userId: string): Promise<ListedClient[]> {
           balanceCents: Number(row.balance_cents),
           balanceKnown: Boolean(row.last_synced_at),
         })),
+      accessBlocked: admins.length > 0 && admins.every((admin) => admin.is_blocked === true),
       accessEmail: access?.email ?? "",
       accessUserId: access?.id ?? null,
       invoices: orgInvoices,

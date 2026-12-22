@@ -13,6 +13,7 @@ import {
 import { DashboardKpiCard } from "@/components/nex/DashboardKpiCard";
 import { PeriodPicker } from "@/components/nex/PeriodPicker";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -113,7 +114,7 @@ function toRows(clients: ListedClient[]): CreditRow[] {
         balanceCents,
         balanceKnown,
         creditStatus: creditStatusOf({ ...client, balanceCents, balanceKnown }),
-        clientActive: !isInactiveClient(client.status),
+        clientActive: !isInactiveClient(client.status) && !client.accessBlocked,
         initials: initialsOf(name),
       };
     })
@@ -130,6 +131,7 @@ export function MasterMetaCredits() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [activeOnly, setActiveOnly] = useState(true);
   const [accountFilter, setAccountFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
@@ -226,7 +228,8 @@ export function MasterMetaCredits() {
     }
   }
 
-  const rows = useMemo(() => toRows(Array.isArray(clients) ? clients : []), [clients]);
+  const allRows = useMemo(() => toRows(Array.isArray(clients) ? clients : []), [clients]);
+  const rows = useMemo(() => activeOnly ? allRows.filter(row => row.clientActive) : allRows, [activeOnly, allRows]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -309,6 +312,18 @@ export function MasterMetaCredits() {
         </DialogContent>
       </Dialog>
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
+        <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+          <Switch
+            checked={activeOnly}
+            onCheckedChange={(checked) => {
+              setActiveOnly(checked);
+              if (checked && allRows.some(row => row.clientId === accountFilter && !row.clientActive)) {
+                setAccountFilter("all");
+              }
+            }}
+          />
+          Clientes Ativos
+        </label>
         <PeriodPicker
           value={period}
           disabled={loading || refreshing}

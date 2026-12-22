@@ -97,6 +97,7 @@ export type ListedClient = {
   balanceUrl: string;
   adAccountIds: string[];
   metaAccounts: { id: string; name: string; selected?: boolean; balanceCents?: number; balanceKnown?: boolean }[];
+  accessBlocked?: boolean;
   accessEmail: string;
   accessUserId: string | null;
   invoices: ClientInvoice[];

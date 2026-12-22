@@ -338,7 +338,8 @@ async function runFinanceSync(actor: Actor, target?: string) {
     console.error("ensure_charges", ensureError instanceof Error ? ensureError.message : "falha");
   }
   const contracts = await contractsOf(target);
-  const coraSync = await syncCoraCharges(target);
+  const coraSync = await (target ? syncCoraCharges(target) : reconcileMasterCora());
+  void ensureCoraPaidWebhook().catch(() => console.error("cora_webhook_register", "falha"));
   const linked = contracts.filter((contract) => contract.external_subscription_id);
   if (!asaasConfigured()) {
     return {
@@ -391,9 +392,6 @@ async function syncCoraCharges(organizationId?: string): Promise<{ ok: boolean; 
     const refreshed = await refreshCoraPayments(organization);
     failed += refreshed.failed;
   }
-  void ensureCoraPaidWebhook().catch((registerError) => {
-    console.error("cora_webhook_register", registerError instanceof Error ? registerError.message : "falha");
-  });
   if (failed <= 0) return { ok: true, detail: "OK" };
   return { ok: false, detail: failed === 1 ? "1 falha" : `${failed} falhas` };
 }
@@ -633,10 +631,40 @@ type MasterFinanceMemory = {
 let masterFinanceMemory: MasterFinanceMemory | null = null;
 let masterFinanceSyncAt = 0;
 let masterFinanceSyncing: Promise<void> | null = null;
-const MASTER_FINANCE_TTL_MS = 45_000;
+const MASTER_FINANCE_TTL_MS = 12_000;
 const MASTER_FINANCE_SYNC_EVERY_MS = 120_000;
 
+let coraCheckedAt = 0;
+let coraChecking: ReturnType<typeof syncCoraCharges> | null = null;
+let financeRevision = 0;
+
+function reconcileMasterCora() {
+  if (!coraChecking) {
+    coraChecking = syncCoraCharges().finally(() => {
+      coraCheckedAt = Date.now();
+      coraChecking = null;
+    });
+  }
+  return coraChecking;
+}
+
+export async function refreshMasterPayments(userId: string, force: boolean) {
+  const actor = await actorOf(userId);
+  if (actor.role !== "master") fail("Só o Master consulta o financeiro geral.");
+  const now = Date.now();
+  const check = force || now - coraCheckedAt >= 90_000;
+  if (!check && masterFinanceMemory && now - masterFinanceMemory.at < MASTER_FINANCE_TTL_MS) {
+    return masterFinanceMemory.data;
+  }
+  // Consulta pagamentos existentes sem emitir parcelas nem sincronizar assinaturas.
+  const monitor = masterFinanceMemory?.monitor ?? idleMonitor;
+  const result = check ? await reconcileMasterCora() : null;
+  const updated = result ? monitor.map(item => item.id === "cora_sync" ? { ...item, ...result } : item) : monitor;
+  return readMasterSnapshot(updated);
+}
+
 export function invalidateMasterFinanceCache() {
+  financeRevision++;
   masterFinanceMemory = null;
 }
 
@@ -672,14 +700,22 @@ async function assembleMasterFinance(monitor: FinanceMonitorItem[]): Promise<Mas
   };
 }
 
+async function readMasterSnapshot(monitor: FinanceMonitorItem[]) {
+  const revision = financeRevision;
+  const data = await assembleMasterFinance(monitor);
+  // Um webhook pode confirmar o pagamento enquanto a lista está sendo montada.
+  if (revision !== financeRevision) return assembleMasterFinance(monitor);
+  masterFinanceMemory = { at: Date.now(), data, monitor };
+  return data;
+}
+
 async function runMasterFinanceBackgroundSync(actor: Actor) {
   if (masterFinanceSyncing) return masterFinanceSyncing;
   masterFinanceSyncing = (async () => {
     try {
       const synced = await runFinanceSync(actor);
       const monitor = await financeMonitorOf(synced.notice, synced.coraSync);
-      const data = await assembleMasterFinance(monitor);
-      masterFinanceMemory = { at: Date.now(), data, monitor };
+      await readMasterSnapshot(monitor);
       masterFinanceSyncAt = Date.now();
     } catch (error) {
       console.error("master_finance_sync", error instanceof Error ? error.message : "falha");
@@ -700,8 +736,7 @@ export async function listMasterFinance(
   if (input.refresh) {
     const synced = await runFinanceSync(actor);
     const monitor = await financeMonitorOf(synced.notice, synced.coraSync);
-    const data = await assembleMasterFinance(monitor);
-    masterFinanceMemory = { at: Date.now(), data, monitor };
+    const data = await readMasterSnapshot(monitor);
     masterFinanceSyncAt = Date.now();
     return data;
   }
@@ -722,9 +757,7 @@ export async function listMasterFinance(
   }
 
   const monitor = masterFinanceMemory?.monitor ?? idleMonitor;
-  const data = await assembleMasterFinance(monitor);
-  masterFinanceMemory = { at: now, data, monitor };
-  return data;
+  return readMasterSnapshot(monitor);
 }
 
 async function organizationBillingProfile(organizationId: string) {
@@ -771,12 +804,7 @@ async function readCoraInvoiceResilient(externalChargeId: string) {
 }
 
 async function refreshCoraPayments(organizationId: string): Promise<{ ok: boolean; failed: number }> {
-  const { data: contract, error } = await supabaseAdmin
-    .from("contracts")
-    .select("billing_provider")
-    .eq("organization_id", organizationId)
-    .limit(1);
-  if (error || contract?.[0]?.billing_provider !== "cora") return { ok: true, failed: 0 };
+  // syncCoraCharges já selecionou as organizações com contrato Cora.
   const today = todayKey();
   const { data: invoices, error: invoiceError } = await supabaseAdmin
     .from("invoices")
@@ -804,42 +832,26 @@ async function refreshCoraPayments(organizationId: string): Promise<{ ok: boolea
         await sleep(120);
         continue;
       }
-      if (next === "paid") {
-        await supabaseAdmin
+      if (next === "paid" || next === "cancelled" || (next === "overdue" && invoice.status === "pending")) {
+        const changed = await supabaseAdmin
           .from("invoices")
           .update({
-            status: "paid",
-            paid_at: coraPaidAtIso(remote.paidAt),
+            status: next,
+            ...(next === "paid" ? { paid_at: coraPaidAtIso(remote.paidAt) } : {}),
             updated_at: new Date().toISOString(),
           })
           .eq("id", invoice.id)
-          .neq("status", "paid");
-        await stopOpenBillingNotices(organizationId, invoice.due_date, "Pagamento confirmado na Cora.");
-        await sleep(120);
-        continue;
-      }
-      if (next === "cancelled") {
-        await supabaseAdmin
-          .from("invoices")
-          .update({
-            status: "cancelled",
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", invoice.id)
-          .in("status", ["pending", "overdue"]);
-        await stopOpenBillingNotices(organizationId, invoice.due_date, "Cobrança cancelada na Cora.");
-        await sleep(120);
-        continue;
-      }
-      if (next === "overdue" && invoice.status === "pending") {
-        await supabaseAdmin
-          .from("invoices")
-          .update({
-            status: "overdue",
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", invoice.id)
-          .eq("status", "pending");
+          .eq("external_charge_id", external)
+          .in("status", ["pending", "overdue"])
+          .select("id").maybeSingle();
+        if (changed.error) fail(changed.error.message);
+        if (changed.data) {
+          invalidateMasterFinanceCache();
+          if (next !== "overdue") {
+            await stopOpenBillingNotices(organizationId, invoice.due_date,
+              next === "paid" ? "Pagamento confirmado na Cora." : "Cobrança cancelada na Cora.");
+          }
+        }
       }
       await sleep(120);
     } catch (checkError) {
@@ -854,8 +866,7 @@ async function refreshCoraPayments(organizationId: string): Promise<{ ok: boolea
 export async function applyCoraPaidNotice(externalChargeId: string) {
   const id = externalChargeId.trim();
   if (!id.startsWith("inv_")) return false;
-  const remote = await readCoraInvoice(id);
-  if (remote.status !== "PAID") return false;
+
   const { data, error } = await supabaseAdmin
     .from("invoices")
     .select("id, status, organization_id, due_date")
@@ -863,16 +874,22 @@ export async function applyCoraPaidNotice(externalChargeId: string) {
     .maybeSingle();
   if (error) fail(error.message);
   if (!data) return false;
+  const remote = await readCoraInvoiceResilient(id);
+  if (remote.status !== "PAID") return false;
   if (data.status !== "paid") {
-    const { error: updateError } = await supabaseAdmin
+    const { data: updated, error: updateError } = await supabaseAdmin
       .from("invoices")
       .update({
         status: "paid",
         paid_at: coraPaidAtIso(remote.paidAt),
         updated_at: new Date().toISOString(),
       })
-      .eq("id", data.id);
+      .eq("id", data.id)
+      .eq("external_charge_id", id)
+      .select("id").maybeSingle();
     if (updateError) fail(updateError.message);
+    if (!updated) return false;
+    invalidateMasterFinanceCache();
   }
   await stopOpenBillingNotices(data.organization_id, data.due_date, "Pagamento confirmado na Cora.");
   return true;

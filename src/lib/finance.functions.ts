@@ -21,6 +21,14 @@ async function guard<T>(work: () => Promise<T>): Promise<Result<T>> {
   }
 }
 
+export const refreshMasterPaymentsFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: { force: boolean }) => ({ force: data.force === true }))
+  .handler(async ({ context, data }): Promise<Result<MasterFinance>> => {
+    const { refreshMasterPayments } = await import("@/server/finance.server");
+    return guard(() => refreshMasterPayments(context.userId, data.force));
+  });
+
 export const listMasterFinanceFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .validator((data?: { refresh?: boolean }) => data ?? {})

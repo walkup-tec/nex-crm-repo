@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -7,6 +7,7 @@ import {
   Eye,
   MessageCircle,
   MoreHorizontal,
+  RefreshCw,
   Search,
   Wallet,
   XCircle,
@@ -48,6 +49,7 @@ import {
   chargePixFn,
   createManualChargeFn,
   listMasterFinanceFn,
+  refreshMasterPaymentsFn,
   markManualChargePaidFn,
   negotiateChargeFn,
   resendChargeDueWhatsappFn,
@@ -72,7 +74,11 @@ function browserStorage() {
 }
 
 export function FinanceAdmin({ clientId = "" }: { clientId?: string }) {
-  const cached = readDashboardSnapshot(browserStorage(), masterFinanceCacheKey, isMasterFinance);
+  const [cached] = useState(() => readDashboardSnapshot(browserStorage(), masterFinanceCacheKey, isMasterFinance));
+  const request = useRef(0);
+  const busy = useRef(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [checked, setChecked] = useState("");
   const [snapshot, setSnapshot] = useState<MasterFinance | null>(cached);
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState("");
@@ -115,22 +121,53 @@ export function FinanceAdmin({ clientId = "" }: { clientId?: string }) {
     });
   }, []);
 
-  const load = useCallback(async (refresh = false) => {
-    if (!cached) setLoading(true);
-    setError("");
-    const result = await listMasterFinanceFn({ data: { refresh } });
-    setLoading(false);
-    if (!result.ok) {
-      if (!cached) setError(result.message);
-      return;
+  const load = useCallback(async (mode: "initial" | "manual" | "poll" | "change" = "change") => {
+    if (busy.current && (mode === "initial" || mode === "poll")) return;
+    const id = ++request.current;
+    busy.current = true;
+    if (mode !== "poll") {
+      setRefreshing(true);
+      setError("");
+      setChecked("");
     }
-    setSnapshot(result.data);
-    writeDashboardSnapshot(browserStorage(), masterFinanceCacheKey, result.data);
-  }, [cached]);
+    try {
+      const result = mode === "manual" || mode === "poll"
+        ? await refreshMasterPaymentsFn({ data: { force: mode === "manual" } })
+        : await listMasterFinanceFn({ data: { refresh: mode === "initial" } });
+      if (id !== request.current) return;
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+      const cora = result.data.monitor?.find(item => item.id === "cora_sync");
+      setError(cora && !cora.ok ? "A consulta à Cora ficou incompleta. Tente atualizar novamente." : "");
+      if (mode === "manual" && cora?.ok) {
+        setChecked("Cora consultada às " + new Date().toLocaleTimeString("pt-BR"));
+      }
+      setSnapshot(result.data);
+      writeDashboardSnapshot(browserStorage(), masterFinanceCacheKey, result.data);
+    } catch {
+      if (id === request.current) setError("Não foi possível atualizar as cobranças. Tente novamente.");
+    } finally {
+      if (id === request.current) {
+        busy.current = false;
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
-    // Primeira carga com refresh para reconciliar Pix Cora pagos cujo webhook falhou.
-    void load(true);
+    void load("initial");
+    const poll = () => {
+      if (!document.hidden) void load("poll");
+    };
+    const timer = window.setInterval(poll, 15_000);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
+    };
   }, [load]);
 
   const today = todayKey();
@@ -171,6 +208,7 @@ export function FinanceAdmin({ clientId = "" }: { clientId?: string }) {
     <div className="space-y-5">
       {loading && <p className="text-sm text-muted-foreground">Consultando cobranças...</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
+      {!snapshot && !loading && <Button variant="outline" disabled={refreshing} onClick={() => void load("manual")}>Atualizar</Button>}
       {resendNotice ? (
         <p className={cn("text-sm", resendNotice.ok ? "text-emerald-600" : "text-destructive")}>
           {resendNotice.text}
@@ -202,11 +240,20 @@ export function FinanceAdmin({ clientId = "" }: { clientId?: string }) {
 
           <Card className="overflow-hidden">
             <CardHeader className="space-y-4">
-              <div>
-                <CardTitle>Cobranças</CardTitle>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {pinnedName ? `Cobranças de ${pinnedName}.` : "Lista de contas a receber por cliente."}
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle>Cobranças</CardTitle>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {pinnedName ? `Cobranças de ${pinnedName}.` : "Lista de contas a receber por cliente."}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span role="status" className="text-xs text-muted-foreground">{error ? "" : checked}</span>
+                  <Button type="button" variant="outline" disabled={refreshing || loading} onClick={() => void load("manual")}>
+                    <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />
+                    {refreshing ? "Atualizando..." : "Atualizar"}
+                  </Button>
+                </div>
               </div>
               <div className="flex w-full flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
                 <div className="relative w-full lg:max-w-sm">

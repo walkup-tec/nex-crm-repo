@@ -103,7 +103,7 @@ export const Route = createFileRoute("/_authenticated")({
       const next = firstAllowedClientPath(permissions, chatbotMenus);
       if (next !== location.pathname) throw redirect({ to: next });
     }
-    return { user: data.user, master, role, permissions, chatbotMenus, calendarMenu, requestMeeting, adsMeta, adsGoogle };
+    return { user: data.user, organizationId: profile?.organization_id, master, role, permissions, chatbotMenus, calendarMenu, requestMeeting, adsMeta, adsGoogle };
   },
   component: function AuthenticatedLayout() {
     return (

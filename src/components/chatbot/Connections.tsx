@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useChatbotChannels, type Connection } from "./useChatbotChannels";
 import { Smartphone } from "lucide-react";
 import {
   AlertDialog,
@@ -14,7 +15,6 @@ import {
   createChatbotConnectionFn,
   deleteChatbotConnectionFn,
   disconnectChatbotConnectionFn,
-  listChatbotChannelsFn,
   refreshChatbotConnectionFn,
 } from "@/lib/chatbot.functions";
 import { attendancePhone, tintQrPixel, whatsappMask, type ChatbotConnectionStatus } from "@/lib/chatbot-evo";
@@ -27,29 +27,6 @@ const labels: Record<ChatbotConnectionStatus, string> = {
   disconnected: "Desconectado",
   error: "Erro",
 };
-
-const statusValues = new Set<ChatbotConnectionStatus>([
-  "waiting",
-  "qr",
-  "connecting",
-  "connected",
-  "disconnected",
-  "error",
-]);
-
-type Connection = {
-  id: string;
-  name: string;
-  phone: string;
-  status: ChatbotConnectionStatus;
-  error: string;
-};
-
-function asStatus(value: string): ChatbotConnectionStatus {
-  return statusValues.has(value as ChatbotConnectionStatus)
-    ? (value as ChatbotConnectionStatus)
-    : "disconnected";
-}
 
 function formatPhone(value: string) {
   return whatsappMask(value) || "Aguardando leitura";
@@ -116,7 +93,7 @@ function tintQrImage(src: string) {
 }
 
 export function Connections() {
-  const [rows, setRows] = useState<Connection[]>([]);
+  const { data: rows = [], setRows, refetch: reload, isLoading: loading, isError, isFetching } = useChatbotChannels();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [qr, setQr] = useState("");
@@ -124,7 +101,6 @@ export function Connections() {
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
   const [qrPendingId, setQrPendingId] = useState("");
-  const [loading, setLoading] = useState(true);
   const [removing, setRemoving] = useState<Connection | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [dialogError, setDialogError] = useState("");
@@ -153,57 +129,27 @@ export function Connections() {
     if (qrIssuedAt.current) setQr(tinted);
   }
 
-  async function reload() {
-    const result = await listChatbotChannelsFn();
-    if (!result.ok) {
-      setMessage(result.message);
-      return;
-    }
-    setRows(
-      result.data.map((row) => ({
-        id: row.id,
-        name: row.name,
-        phone: row.phone,
-        status: asStatus(row.status),
-        error: "",
-      })),
-    );
-  }
-
+  // A lista salva aparece antes da verificação individual das sessões WAHA.
+  const checked = useRef(new Set<string>());
   useEffect(() => {
-    void (async () => {
-      const result = await listChatbotChannelsFn();
-      if (!result.ok) {
-        setMessage(result.message);
-        setLoading(false);
-        return;
-      }
-      const listed = result.data.map((row) => ({
-        id: row.id,
-        name: row.name,
-        phone: row.phone,
-        status: asStatus(row.status),
-        error: "",
-      }));
-      setRows(listed);
-      setLoading(false);
-      const refreshed = await Promise.all(
-        listed.map(async (row) => {
-          const current = await refreshChatbotConnectionFn({
-            data: { connectionId: row.id, phone: row.phone, withQr: false },
-          });
-          return current.ok ? { id: row.id, status: current.data.status, error: current.data.error } : null;
-        }),
-      );
-      setRows((current) =>
-        current.map((row) => {
-          const next = refreshed.find((item) => item?.id === row.id);
-          if (!next) return row;
-          return { ...row, status: next.status, error: next.error };
-        }),
-      );
-    })();
-  }, []);
+    for (const row of rows) {
+      if (checked.current.has(row.id)) continue;
+      checked.current.add(row.id);
+      if (row.id === active) continue;
+      void refreshChatbotConnectionFn({
+        data: { connectionId: row.id, phone: row.phone, withQr: false },
+      }).then(result => {
+        if (!result.ok) return;
+        setRows(current => current.map(item =>
+          item.id === row.id && item.status === row.status
+            ? { ...item, status: result.data.status, error: result.data.error }
+            : item,
+        ));
+      }).catch(() => {
+        // Preserva o último estado salvo se a consulta da sessão falhar.
+      });
+    }
+  }, [rows, active, setRows]);
 
   useEffect(() => {
     if (!active) return;
@@ -324,6 +270,14 @@ export function Connections() {
           <p className="mt-3 text-xs text-muted-foreground">Abra o WhatsApp, toque em Aparelhos conectados e leia este código.</p>
         </div>
       ) : null}
+      {isError && (
+        <div role="alert" className="mb-3 flex items-center gap-3 text-sm">
+          Não foi possível atualizar os números.
+          <Button type="button" variant="outline" disabled={isFetching} onClick={() => void reload()}>
+            {isFetching ? "Atualizando..." : "Tentar novamente"}
+          </Button>
+        </div>
+      )}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {loading ? (
           <ConnectionsLoading />
@@ -375,7 +329,7 @@ export function Connections() {
               </div>
             </article>
           ))
-        ) : (
+        ) : isError ? null : (
           <p className="text-sm text-muted-foreground">Nenhum número conectado nesta empresa.</p>
         )}
       </div>

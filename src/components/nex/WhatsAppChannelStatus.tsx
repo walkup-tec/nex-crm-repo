@@ -1,11 +1,9 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { listChatbotChannelsFn } from "@/lib/chatbot.functions";
+import { useChatbotChannels } from "@/components/chatbot/useChatbotChannels";
 import { channelsAllConnected, droppedChannels, whatsappMask } from "@/lib/chatbot-evo";
-
-type Channel = { id: string; name: string; phone: string; status: string };
 
 const iconClass = "[&_svg]:!size-[19.36px]";
 
@@ -22,54 +20,16 @@ function WhatsAppMark() {
 
 export function WhatsAppChannelStatus({ enabled }: { enabled: boolean }) {
   const navigate = useNavigate();
-  const [channels, setChannels] = useState<Channel[]>([]);
-  const [visible, setVisible] = useState(false);
   const [open, setOpen] = useState(false);
-  const loading = useRef(false);
-  const again = useRef(false);
-
+  const { data: channels, refetch, isError } = useChatbotChannels(enabled, true);
   useEffect(() => {
     if (!enabled) return;
-    let active = true;
-    async function load() {
-      if (loading.current) {
-        again.current = true;
-        return;
-      }
-      loading.current = true;
-      try {
-        const result = await listChatbotChannelsFn();
-        if (active && result.ok) {
-          setChannels(result.data);
-          setVisible(true);
-        }
-      } catch {
-        // Uma falha de transporte não confirma o estado dos canais.
-        if (active) setVisible(false);
-        again.current = false;
-      } finally {
-        loading.current = false;
-        if (again.current && active) {
-          again.current = false;
-          void load();
-        }
-      }
-    }
-    void load();
-    const timer = window.setInterval(() => {
-      if (document.hidden) return;
-      void load();
-    }, 10000);
-    const onChange = () => void load();
+    const onChange = () => void refetch();
     window.addEventListener("nex-channel-status", onChange);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener("nex-channel-status", onChange);
-    };
-  }, [enabled]);
+    return () => window.removeEventListener("nex-channel-status", onChange);
+  }, [enabled, refetch]);
 
-  if (!enabled || !visible) return null;
+  if (!enabled || !channels || isError) return null;
 
   const dropped = droppedChannels(channels);
   const ready = channelsAllConnected(channels);

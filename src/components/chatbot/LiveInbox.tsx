@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowDown, ArrowLeft, ArrowRightLeft, CalendarDays, CalendarClock, CircleCheck, Funnel, Hourglass, Inbox, MoreVertical, Headset, Reply, Check, Paperclip,
   Wrench, Palette, FileText, ScrollText, FormInput, FileSignature,
@@ -30,6 +31,7 @@ import {
   startChatbotFlowFn,
   listChatbotQuickRepliesFn,
   listChatbotFlowsFn,
+  listInboxBotsFn,
   setChatbotContactBotsFn,
   scheduleChatbotReturnFn,
   setChatbotConversationPinFn,
@@ -211,6 +213,7 @@ function ChatMedia({
 }) {
   const cached = loadedMedia.get(item.id);
   const [file, setFile] = useState<LoadedMedia | null>(cached && !("none" in cached) ? cached : null);
+  const [retry, setRetry] = useState(0);
   const [missing, setMissing] = useState(Boolean(cached && "none" in cached));
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -232,9 +235,9 @@ function ChatMedia({
     }
     let active = true;
     let retryTimer = 0;
-    const maxAttempts = 8;
+    const maxAttempts = 3;
     const loadMedia = (attempt: number) => {
-      void chatbotMessageMediaFn({ data: { messageId: item.id } })
+      void chatbotMessageMediaFn({ signal: AbortSignal.timeout(20000), data: { messageId: item.id } })
         .then((result) => {
           if (!active) return;
           if (!result.ok || !result.data.kind || !result.data.base64) {
@@ -242,8 +245,7 @@ function ChatMedia({
               retryTimer = window.setTimeout(() => loadMedia(attempt + 1), Math.min(12_000, 900 + attempt * 1_400));
               return;
             }
-            // Não marca none permanente: reagenda em 15s (mídia inbound às vezes demora na Evolution).
-            retryTimer = window.setTimeout(() => loadMedia(0), 15_000);
+            setMissing(true);
             return;
           }
           const next = {
@@ -262,7 +264,7 @@ function ChatMedia({
             retryTimer = window.setTimeout(() => loadMedia(attempt + 1), Math.min(12_000, 900 + attempt * 1_400));
             return;
           }
-          retryTimer = window.setTimeout(() => loadMedia(0), 15_000);
+          setMissing(true);
         });
     };
     loadMedia(0);
@@ -270,9 +272,13 @@ function ChatMedia({
       active = false;
       if (retryTimer) window.clearTimeout(retryTimer);
     };
-  }, [item.id]);
+  }, [item.id, retry]);
 
-  if (missing) return null;
+  if (missing) return (
+    <button type="button" onClick={() => { setMissing(false); setRetry((value) => value + 1); }}>
+      Mídia indisponível. Tentar novamente
+    </button>
+  );
   if (!file) {
     const kind = item.mediaKind || (item.text === "[áudio]" ? "audio" : item.text === "[vídeo]" ? "video" : item.text === "[documento]" ? "document" : item.text === "[imagem]" ? "image" : "");
     const label =
@@ -473,8 +479,20 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [quickReplies, setQuickReplies] = useState<ChatbotQuickReply[]>([]);
   const [quickNote, setQuickNote] = useState("");
-  const [flows, setFlows] = useState<{ id: string; name: string }[]>([]);
-  const [botsNote, setBotsNote] = useState("");
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const bots = useQuery({
+    queryKey: ["inbox-bots", data?.organizationId],
+    enabled: Boolean(data?.organizationId && (toolsOpen || botsOpen)),
+    staleTime: 15000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const result = await listInboxBotsFn({ signal });
+      if (!result.ok) throw new Error(result.message);
+      return result.data.filter((item) => item.name.trim()).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+    },
+  });
+  const flows = bots.data ?? [];
+  const botsNote = flows.length ? "" : bots.isError ? "Falha ao carregar bots. Abra novamente." : bots.isSuccess ? "Nenhum bot salvo." : "Carregando bots…";
   const [transferOpen, setTransferOpen] = useState(false);
   const [targets, setTargets] = useState<{ id: string; name: string }[]>([]);
   const [targetId, setTargetId] = useState("");
@@ -1146,21 +1164,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
     if (contact?.botsDisabled) return;
     setQuickOpen(false);
     setMediaOpen(false);
-    const next = !botsOpen;
-    setBotsOpen(next);
-    if (!next) return;
-    const result = await listChatbotFlowsFn();
-    if (!result.ok) {
-      setFlows([]);
-      setBotsNote(result.message);
-      return;
-    }
-    const saved = result.data
-      .filter((item) => item.name.trim())
-      .map((item) => ({ id: item.id, name: item.name }))
-      .sort((left, right) => left.name.localeCompare(right.name, "pt-BR"));
-    setFlows(saved);
-    setBotsNote(saved.length ? "" : "Nenhum bot salvo.");
+    setBotsOpen(!botsOpen);
   }
 
   async function startBot(flowId: string) {
@@ -1171,10 +1175,10 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
     try {
       const result = await startChatbotFlowFn({ data: { conversationId: selected, flowId } });
       setMessage(result.ok ? "Bot enviado nesta conversa." : result.message);
-      if (result.ok) await load();
     } catch {
-      setMessage("Não foi possível enviar o bot nesta conversa.");
+      setMessage("Não foi possível confirmar o envio. Confira o histórico.");
     } finally {
+      void load();
       sending.current = false;
       setPending(false);
     }
@@ -1859,8 +1863,16 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
     if (newSaving) return;
     setNewSaving(true);
     setNewError("");
-    const result = await startChatbotConversationFn({ data: { name: newName, phone: newPhone, connectionId: newConnectionId, tagIds: newTagIds } });
-    setNewSaving(false);
+    let result;
+    try {
+      result = await startChatbotConversationFn({ signal: AbortSignal.timeout(30000), data: { name: newName, phone: newPhone, connectionId: newConnectionId, tagIds: newTagIds } });
+    } catch {
+      setNewError("Não foi possível confirmar o cadastro. Confira a lista antes de tentar novamente.");
+      void load();
+      return;
+    } finally {
+      setNewSaving(false);
+    }
     if (!result.ok) {
       setNewError(result.message);
       return;
@@ -1886,7 +1898,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
               name: newName.trim(),
               phone: newPhone,
               avatarUrl: "",
-              botsDisabled: true,
+              botsDisabled: result.data.botsDisabled,
               tags: chosenTags,
               products: [],
               stage: "Atendimento",
@@ -2418,7 +2430,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                       aria-label="Respostas rápidas" title="Respostas rápidas" onClick={() => void openQuickReplies()}>
                       <MessageSquareQuote />
                     </Button>
-                    <DropdownMenu>
+                    <DropdownMenu onOpenChange={setToolsOpen}>
                       <DropdownMenuTrigger asChild>
                         <Button type="button" variant="ghost" size="icon" disabled={pending}
                           aria-label="Ferramentas" title="Ferramentas" onClick={() => {
@@ -2639,7 +2651,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
             </form>
           </DialogContent>
         </Dialog>
-        <Dialog open={newOpen} onOpenChange={setNewOpen}>
+        <Dialog open={newOpen} onOpenChange={(open) => { if (!newSaving) setNewOpen(open); }}>
           <DialogContent className="chatbot-app sm:max-w-md">
             <DialogHeader>
               <DialogTitle>Nova conversa</DialogTitle>
@@ -2703,7 +2715,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
               {availableChannels.length ? null : <p className="info-note">Conecte um canal de WhatsApp antes de iniciar a conversa.</p>}
               {newError ? <p className="info-note">{newError}</p> : null}
               <div className="modal-actions">
-                <Button type="button" variant="outline" onClick={() => setNewOpen(false)}>
+                <Button type="button" variant="outline" disabled={newSaving} onClick={() => setNewOpen(false)}>
                   Cancelar
                 </Button>
                 <Button type="submit" disabled={newSaving || !availableChannels.length || !newConnectionId || newName.trim().length < 2 || !attendancePhone(newPhone)}>

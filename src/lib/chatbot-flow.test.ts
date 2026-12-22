@@ -346,6 +346,21 @@ const waited = stepFlow(waitFlow, null, { text: "oi", at: noon, outsideHours: fa
 assert.equal(waited.run?.status, "delay");
 assert.equal(waited.run?.waitUntil, noon + 45_000);
 assert.equal(previewFlowTurns(waitFlow.graph, ["oi"], false, noon).turns.find((turn) => turn.from === "bot")?.text, "Aguarda 45 s antes de continuar.");
+const delayedBot: SavedFlow = {
+  ...waitFlow,
+  launch: "manual",
+  graph: {
+    nodes: [...waitFlow.graph.nodes, { id: "after", label: "Enviar mensagem", kind: "Ação", content: "Após áudio" }],
+    edges: [...waitFlow.graph.edges, { source: "w", target: "after" }],
+  },
+};
+const earlyReply = startInboundFlow([hoursFlow, delayedBot], { text: "Oi", run: waited.run, at: noon + 1000, outsideHours: false });
+assert.equal(earlyReply?.restart, false);
+assert.deepEqual(earlyReply?.step.run, waited.run);
+assert.equal(earlyReply?.step.actions.length, 0);
+const resumed = startInboundFlow([hoursFlow, delayedBot], { text: "", run: waited.run, at: noon + 45000, outsideHours: false });
+assert.equal(resumed?.flow.id, delayedBot.id);
+assert.equal(resumed?.step.actions[0]?.type === "send" && resumed.step.actions[0].text, "Após áudio");
 const catalogFlow: SavedFlow = {
   id: "catalogo",
   name: "Catálogo",

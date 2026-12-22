@@ -256,6 +256,14 @@
 .live-inbox .inbox-identity > div { min-width: 0; }
 .live-inbox .inbox-identity h2 { font-size: 15px; font-weight: 650; line-height: 1.45; }
 .chatbot-app .live-inbox .chat-actions { gap: 4px; }
+.chatbot-app .live-inbox .chat-actions > button.inbox-icon {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  flex: none;
+}
 .chatbot-app .live-inbox .chat-actions > button { border-radius: 16px; font-size: 12px; }
 .chatbot-app .live-inbox .chat-actions > button[title="Transferir"] { background: var(--muted); border: 0; }
 .chatbot-app .live-inbox .message-history {

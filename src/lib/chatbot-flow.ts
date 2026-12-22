@@ -419,7 +419,9 @@ export function startInboundFlow(
   const current = input.run && input.run.status !== "done" ? flows.find((flow) => flow.id === input.run?.flowId) : null;
   if (current && input.run) {
     const step = stepFlow(current, input.run, { text: input.text, at: input.at, outsideHours: input.outsideHours });
-    if (step.actions.length) return { flow: current, step, restart: false };
+    // Uma resposta automática durante uma espera válida não deve substituir o fluxo.
+    const delay = input.run.status === "delay" && nodeById(current.graph, input.run.nodeId)?.label === "Tempo de espera";
+    if (delay || step.actions.length) return { flow: current, step, restart: false };
     // Já waiting (ex.: Menu): não reinicia outro gatilho por anúncio/lixo — evita spam.
     if (input.run.status === "waiting" && step.run?.status === "waiting" && step.run.nodeId === input.run.nodeId) {
       return { flow: current, step, restart: false };

@@ -4349,25 +4349,21 @@ export async function startChatbotConversation(userId: string, input: { name: st
   if (cell(ready, "status") !== "connected") fail("Conecte o canal de WhatsApp antes de iniciar a conversa.");
   const contactId = await contactIdForMessage(organizationId, phone, name, false);
   if (!contactId) fail("Não foi possível criar o contato.");
-  const existing = await table("chatbot_conversations")
-    .select("id, assignee_id")
-    .eq("organization_id", organizationId)
-    .eq("connection_id", cell(connection, "id"))
-    .eq("contact_id", contactId)
-    .maybeSingle();
+  const [existing, owner, mms] = await Promise.all([
+    table("chatbot_conversations")
+      .select("id, assignee_id")
+      .eq("organization_id", organizationId)
+      .eq("connection_id", cell(connection, "id"))
+      .eq("contact_id", contactId)
+      .maybeSingle(),
+    table("chatbot_contacts").select("client_owner_id, bots_disabled").eq("id", contactId).eq("organization_id", organizationId).maybeSingle(),
+    mmsMasterActor(organizationId, admin),
+  ]);
   if (existing.error) fail(schemaMessage(existing.error.message));
   const currentAssignee = cell(existing.data, "assignee_id");
   if (existing.data && currentAssignee && currentAssignee !== userId) fail("Essa conversa já está com outro atendente.");
-  const bots = await table("chatbot_contacts")
-    .update({ bots_disabled: true })
-    .eq("id", contactId)
-    .eq("organization_id", organizationId)
-    .select("id")
-    .maybeSingle();
-  if (bots.error) fail(schemaMessage(bots.error.message));
-  if (!bots.data) fail("Esse contato não pertence à sua empresa.");
-  const owner = await table("chatbot_contacts").select("client_owner_id").eq("id", contactId).eq("organization_id", organizationId).maybeSingle();
   if (owner.error) fail(schemaMessage(owner.error.message));
+  if (!owner.data) fail("Esse contato não pertence à sua empresa.");
   if (!cell(owner.data, "client_owner_id")) {
     const registered = await table("chatbot_contacts")
       .update({ client_owner_id: userId, client_registered_at: new Date().toISOString() })
@@ -4385,7 +4381,7 @@ export async function startChatbotConversation(userId: string, input: { name: st
   }
   if (input.tagIds) await grantSelectedTags(organizationId, contactId, input.tagIds);
   else await grantContactTag(organizationId, contactId, addedLeadTag, addedLeadTagColor);
-  if (await mmsMasterActor(organizationId, admin)) {
+  if (mms) {
     await moveContactToKanbanStage(organizationId, contactId, attendanceKanbanStage);
     const staged = await table("chatbot_contacts").select("stage_name").eq("id", contactId).eq("organization_id", organizationId).maybeSingle();
     if (staged.error) fail(schemaMessage(staged.error.message));
@@ -4438,10 +4434,7 @@ export async function startChatbotConversation(userId: string, input: { name: st
       fail(schemaMessage(created.error?.message ?? ""));
     }
   }
-  await done(
-    table("chatbot_conversations").update({ bot_paused: true }).eq("organization_id", organizationId).eq("contact_id", contactId),
-  );
-  return { conversationId, contactId };
+  return { conversationId, contactId, botsDisabled: owner.data["bots_disabled"] === true };
 }
 
 export async function renameChatbotContact(userId: string, contactId: string, name: string) {
@@ -4783,13 +4776,23 @@ async function insertFlowMessage(organizationId: string, conversationId: string,
     status: "sent",
     external_id: externalId || null,
   };
-  const saved = await table("chatbot_messages")
-    .insert(media ? { ...row, media_kind: media.kind, media_mime: media.mime } : row)
-    .select("id")
-    .maybeSingle();
-  if (saved.error && media && /media_kind|media_mime/i.test(saved.error.message)) {
-    await table("chatbot_messages").insert(row).select("id").maybeSingle();
+  let payload = media ? { ...row, media_kind: media.kind, media_mime: media.mime } : row;
+  // A WAHA já confirmou o envio. Repita apenas a gravação, protegida pelo índice
+  // único (conversation_id, external_id), nunca o envio ao destinatário.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const saved = await table("chatbot_messages").insert(payload).select("id").maybeSingle();
+      if (saved.data || (externalId && duplicate(saved.error))) return;
+      if (media && saved.error && /media_kind|media_mime/i.test(saved.error.message)) {
+        payload = row;
+        continue;
+      }
+    } catch {
+      // Uma falha de transporte pode ocorrer após a gravação.
+    }
+    if (!externalId) break;
   }
+  console.error("chatbot_flow_history_write_failed");
 }
 
 function flowMediaExtension(mime: string, kind: FlowMedia["kind"]) {
@@ -4860,6 +4863,7 @@ async function sendFlowMedia(connection: Record<string, unknown>, organizationId
     }
   }
   if (!sent) return false;
+  rememberMediaFile(instanceName, readMessageId(sent), { kind: media.kind, mime: media.mime, base64 });
   if (media.kind === "audio") {
     await insertFlowMessage(organizationId, conversationId, "[áudio]", readMessageId(sent), { kind: "audio", mime: media.mime });
     if (text.trim() && text.trim() !== media.name.trim()) await sendFlowText(connection, organizationId, conversationId, contactId, text, true);
@@ -5154,7 +5158,10 @@ async function executeConversationFlowOnce(connection: Record<string, unknown>, 
   }
   const manual = Boolean(manualFlowId);
   if (!flows.length && manual) return { sent: false, owned: false };
-  const hasOutbound = await conversationHasOutbound(conversationId);
+  const delayed = storedRun?.status === "delay" && flows.some((flow) =>
+    flow.id === storedRun.flowId && flow.graph.nodes.some((node) => node.id === storedRun.nodeId && node.label === "Tempo de espera"),
+  );
+  const hasOutbound = delayed || await conversationHasOutbound(conversationId);
   if (freshRunBlocksResend({ manual, hasOutbound, updatedAt: Number.isFinite(storedAt) ? storedAt : null, now: Date.now() })) {
     return { sent: false, owned: true, plannedSend: false };
   }
@@ -5241,6 +5248,7 @@ async function resumeDueFlows(organizationId: string, exceptConversationId = "")
       if (!conversationId || conversationId === exceptConversationId) continue;
       const conversation = await table("chatbot_conversations").select("contact_id, connection_id").eq("id", conversationId).eq("organization_id", organizationId).maybeSingle();
       if (conversation.error || !conversation.data) continue;
+      if (await contactBotsDisabled(organizationId, cell(conversation.data, "contact_id"))) continue;
       const connection = await table("chatbot_connections").select("*").eq("id", cell(conversation.data, "connection_id")).eq("organization_id", organizationId).maybeSingle();
       if (connection.error || !connection.data) continue;
       await executeConversationFlow(connection.data, organizationId, conversationId, cell(conversation.data, "contact_id"), "");
@@ -5248,6 +5256,12 @@ async function resumeDueFlows(organizationId: string, exceptConversationId = "")
   } catch {
     return;
   }
+}
+
+export async function listInboxBots(userId: string) {
+  const { organizationId } = await membership(userId, "inbox");
+  const saved = await rows(table("chatbot_flows").select("id, name").eq("organization_id", organizationId));
+  return saved.map((row) => ({ id: cell(row, "id"), name: cell(row, "name") }));
 }
 
 export async function listChatbotFlows(userId: string) {

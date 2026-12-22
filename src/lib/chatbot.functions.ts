@@ -686,6 +686,13 @@ export const deleteChatbotQuickReplyFn = createServerFn({ method: "POST" })
     return guard(() => deleteChatbotQuickReply(context.userId, data.replyId));
   });
 
+export const listInboxBotsFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { listInboxBots } = await import("@/server/chatbot.server");
+    return guard(() => listInboxBots(context.userId));
+  });
+
 export const listChatbotFlowsFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {

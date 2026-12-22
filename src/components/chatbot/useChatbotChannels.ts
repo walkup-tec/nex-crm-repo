@@ -19,6 +19,7 @@ export type Connection = {
   phone: string;
   status: ChatbotConnectionStatus;
   error: string;
+  systemPrimary?: boolean | null;
 };
 
 function asStatus(value: string): ChatbotConnectionStatus {

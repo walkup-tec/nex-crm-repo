@@ -10,8 +10,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import {
+  setPrimaryChannelFn,
   createChatbotConnectionFn,
   deleteChatbotConnectionFn,
   disconnectChatbotConnectionFn,
@@ -106,6 +108,27 @@ export function Connections() {
   const [dialogError, setDialogError] = useState("");
   const qrIssuedAt = useRef(0);
 
+  const [changing, setChanging] = useState("");
+  async function choosePrimary(row: Connection) {
+    if (changing || row.systemPrimary !== false || row.status !== "connected") return;
+    setChanging(row.id);
+    setMessage("");
+    try {
+      const result = await setPrimaryChannelFn({ data: { connectionId: row.id }, signal: AbortSignal.timeout(20000) });
+      if (!result.ok) {
+        setMessage(result.message);
+        return;
+      }
+      setRows(current => current.map(item => ({ ...item, systemPrimary: item.id === result.data.connectionId })));
+      setMessage(row.name + " agora é o número principal para mensagens da NEX.");
+    } catch {
+      setMessage("Não foi possível confirmar a alteração. Confira o número principal.");
+    } finally {
+      setChanging("");
+      void reload();
+    }
+  }
+
   function applyStatus(connectionId: string, status: ChatbotConnectionStatus, error = "") {
     setRows((current) => current.map((row) => (row.id === connectionId ? { ...row, status, error } : row)));
     window.dispatchEvent(new Event("nex-channel-status"));
@@ -160,12 +183,13 @@ export function Connections() {
         applyStatus(active, result.data.status, result.data.error);
         if (result.data.status === "connected") {
           closeQr();
+          void reload();
           setMessage("Conexão finalizada");
         }
       });
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [active, rows]);
+  }, [active, rows, reload]);
 
   async function create() {
     setPending(true);
@@ -291,6 +315,24 @@ export function Connections() {
                 </div>
                 <span className={`status-pill shrink-0${row.status === "connected" ? " connected" : row.status === "disconnected" ? " disconnected" : ""}`}>{labels[row.status]}</span>
               </div>
+              {row.systemPrimary != null && row.status === "connected" && (
+                <label className="mt-3 flex items-center gap-2 text-sm">
+                  <Switch
+                    aria-label={"Número principal da NEX — " + row.name + " " + formatPhone(row.phone)}
+                    checked={row.systemPrimary}
+                    disabled={Boolean(changing) || row.systemPrimary}
+                    onCheckedChange={checked => { if (checked) void choosePrimary(row); }}
+                  />
+                  {changing === row.id ? "Confirmando…" : "Número principal"}
+                </label>
+              )}
+              {row.systemPrimary && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {row.status === "connected"
+                    ? "Envia as mensagens da NEX. Para trocar, ative outro número."
+                    : "Número principal desconectado. Reconecte ou escolha outro para retomar os envios da NEX."}
+                </p>
+              )}
               {row.error ? <p className="mt-2 text-xs text-muted-foreground">{row.error}</p> : null}
               <div className="mt-3 flex gap-2">
                 {row.status !== "connected" ? (

@@ -26,6 +26,14 @@ async function guard<T>(work: () => Promise<T>): Promise<Result<T>> {
   }
 }
 
+export const setPrimaryChannelFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: { connectionId: string }) => ({ connectionId: String(data.connectionId ?? "").trim() }))
+  .handler(async ({ context, data }) => {
+    const { setPrimaryChannel } = await import("@/server/chatbot.server");
+    return guard(() => setPrimaryChannel(context.userId, data.connectionId));
+  });
+
 export const listChatbotChannelsFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {

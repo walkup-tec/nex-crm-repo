@@ -660,13 +660,22 @@ export async function refreshChatbotConnection(userId: string, connectionId: str
   return { status: next, qrCode, error: lastError } as const;
 }
 
+export async function setPrimaryChannel(userId: string, connectionId: string) {
+  const { organizationId, admin } = await membership(userId);
+  if (!admin) fail("Sem permissão para alterar o número principal.");
+  const { changeSystemSender } = await import("./evo.server");
+  return changeSystemSender(organizationId, userId, connectionId);
+}
+
 export async function listChatbotChannels(userId: string) {
-  const { organizationId } = await membership(userId);
+  const { organizationId, admin } = await membership(userId);
+  const primary = admin ? await (await import("./evo.server")).senderForManager(organizationId, userId) : null;
   const loaded = await rows(
     table("chatbot_connections").select("id, display_name, phone, status").eq("organization_id", organizationId).order("display_name", { ascending: true }),
   );
   return loaded.map((row) => ({
     id: cell(row, "id"),
+    systemPrimary: primary === null ? null : primary === cell(row, "id"),
     name: cell(row, "display_name"),
     phone: cell(row, "phone"),
     status: cell(row, "status"),

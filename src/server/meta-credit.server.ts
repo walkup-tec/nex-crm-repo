@@ -555,8 +555,8 @@ async function syncLowBalanceWhatsapp(organizationId: string, low: boolean) {
       if (claimed.error) console.error("meta_low_balance", claimed.error.code ?? "error");
       return;
     }
-    const sent = await sendLowBalanceWhatsapp(phone, name, "followup");
-    if (sent) return;
+    const sent = await sendLowBalanceWhatsapp(organizationId, phone, name, "followup");
+    if (sent === true) return;
     const released = await supabaseAdmin
       .from("organizations")
       .update({ meta_low_balance_followup_hours: previous })
@@ -581,8 +581,8 @@ async function syncLowBalanceWhatsapp(organizationId: string, low: boolean) {
     if (claimed.error) console.error("meta_low_balance", claimed.error.code ?? "error");
     return;
   }
-  const sent = await sendLowBalanceWhatsapp(phone, name);
-  if (sent) return;
+  const sent = await sendLowBalanceWhatsapp(organizationId, phone, name);
+  if (sent === true) return;
   const released = await supabaseAdmin
     .from("organizations")
     .update({ meta_low_balance_alerted_at: alertedAt })
@@ -826,9 +826,12 @@ export async function sendMasterLowBalanceAlert(userId: string, organizationId: 
     }
     const phone = await alertPhone(organizationId, org.responsible_phone, org.finance_phone);
     if (!phone) fail("Cliente sem telefone válido para WhatsApp.");
-    // O envio manual não altera o ciclo de lembretes automáticos.
-    const sent = await sendLowBalanceWhatsapp(phone, org.responsible_name?.trim() || org.legal_name || "");
+    const sent = await sendLowBalanceWhatsapp(organizationId, phone, org.responsible_name?.trim() || org.legal_name || "");
+    if (sent === "recent") fail("Já houve uma tentativa para este cliente nos últimos 2 minutos. Confira a conversa.");
     if (!sent) fail("A WAHA não confirmou o envio. Verifique a conversa antes de tentar novamente.");
+    // O primeiro aviso manual também conta para o ciclo automático.
+    await supabaseAdmin.from("organizations").update({ meta_low_balance_alerted_at: lowBalanceAlertStamp() })
+      .eq("id", organizationId).is("meta_low_balance_alerted_at", null);
     return { sent: true };
   } finally {
     manualAlerts.delete(organizationId);

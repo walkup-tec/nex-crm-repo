@@ -514,6 +514,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
   const pendingOpen = useRef("");
   const snapshotRequest = useRef(0);
   const appliedSnapshot = useRef(0);
+  const confirmedBots = useRef(new Map<string, { disabled: boolean; through: number }>());
   const pendingPins = useRef(new Map<string, { pinned: boolean; through: number }>());
   const reads = useRef(new Map<string, { updatedAt: string; through: number }>());
   const claims = useRef(new Map<string, { name: string; through: number }>());
@@ -604,7 +605,16 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
         });
         const conversations = pins.size ? inboxOrder(merged) : merged;
         appliedSnapshot.current = requestId;
-        const next = { ...result.data, conversations };
+        // Uma leitura iniciada antes da confirmação ainda pode trazer o estado anterior.
+        const bots = confirmedBots.current;
+        for (const [id, change] of bots) {
+          if (requestId > change.through) bots.delete(id);
+        }
+        const contacts = bots.size ? result.data.contacts.map(item => {
+          const change = bots.get(item.id);
+          return change ? { ...item, botsDisabled: change.disabled } : item;
+        }) : result.data.contacts;
+        const next = { ...result.data, conversations, contacts };
         const opening = pendingOpen.current;
         if (opening) {
           const opened = next.conversations.find((item) => item.id === opening);
@@ -1047,12 +1057,15 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
   async function toggleBots(contactId: string, disabled: boolean) {
     if (blockingBots) return;
     setBlockingBots(true);
-    const result = await setChatbotContactBotsFn({ data: { contactId, disabled } });
+    const result = await setChatbotContactBotsFn({ data: { contactId, disabled } }).catch(() => ({
+      ok: false as const, message: "Não foi possível confirmar a alteração dos bots deste contato.",
+    }));
     setBlockingBots(false);
     if (!result.ok) {
       setMessage(result.message);
       return;
     }
+    confirmedBots.current.set(contactId, { disabled, through: snapshotRequest.current });
     setData((current) =>
       current
         ? {
@@ -2100,6 +2113,20 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
               )}
               {conversation ? (
                 <>
+                  {contact && (
+                    <button
+                      type="button"
+                      className={contact.botsDisabled ? "bot-block blocked" : "bot-block"}
+                      aria-label="Bots deste contato"
+                      aria-pressed={!contact.botsDisabled}
+                      aria-busy={blockingBots}
+                      title={contact.botsDisabled ? "Bots desativados · Clique para reativar" : "Bots ativos · Clique para desativar"}
+                      disabled={blockingBots}
+                      onClick={() => void toggleBots(contact.id, !contact.botsDisabled)}
+                    >
+                      <Bot size={16} aria-hidden="true" />
+                    </button>
+                  )}
                   {conversation.mine ? (
                     <Button type="button" size="sm" variant="outline" title="Transferir" aria-label="Transferir" onClick={() => void openTransfer(conversation.id)}>
                       <ArrowRightLeft /><span>Transferir</span>

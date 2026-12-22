@@ -200,14 +200,13 @@ export function MasterMetaCredits() {
     setError("");
     setNotice("");
     try {
-      if (listError || clients === null) {
-        await loadClients();
-        return;
-      }
+      if ((listError || clients === null) && !(await loadClients())) return;
       const result = await refreshMasterMetaCreditsFn().catch(() => null);
       if (!(await loadClients())) return;
       if (!result?.ok) {
-        setError("Lista recarregada com os saldos registrados na NEX. A sincronização com a Meta não foi concluída.");
+        setError(result
+          ? "Saldos registrados na NEX. " + result.message
+          : "A conexão foi interrompida. Exibindo os saldos registrados na NEX. Tente atualizar novamente.");
         return;
       }
       const { synced, skipped, failed, total } = result.data;

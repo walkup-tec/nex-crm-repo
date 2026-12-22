@@ -694,11 +694,21 @@ async function listMasterCreditAccounts(): Promise<MasterCreditAccountRow[]> {
   }));
 }
 
+let pendingCreditScan: ReturnType<typeof runCreditScan> | null = null;
+
 /**
  * Recalcula saldos com recarga registrada e dispara WhatsApp por organização
  * quando qualquer conta fica baixa — sem depender do cliente abrir a NEX.
  */
-export async function scanMetaCreditBalancesAndAlert() {
+export function scanMetaCreditBalancesAndAlert() {
+  // A abertura da tela, o botão e a rotina agendada podem coincidir.
+  pendingCreditScan ??= runCreditScan().finally(() => {
+    pendingCreditScan = null;
+  });
+  return pendingCreditScan;
+}
+
+async function runCreditScan() {
   const accounts = await listMasterCreditAccounts();
   let synced = 0;
   let skipped = 0;
@@ -778,12 +788,8 @@ export async function scanMetaCreditBalancesAndAlert() {
   };
 }
 
-/** Master MMS: recalcula saldo disponível de cada conta sem depender do login do cliente. */
 export async function refreshMasterMetaCredits(userId: string) {
-  const actor = await actorOf(userId);
-  if (!(await mmsMaster(actor.organizationId, actor.role))) {
-    fail("Apenas o Master da MMS pode atualizar os créditos de todas as contas.");
-  }
+  await requireMaster(userId);
   return scanMetaCreditBalancesAndAlert();
 }
 

@@ -204,9 +204,10 @@ function VoiceNote({ file, sentAt, outgoing }: { file: LoadedMedia; sentAt: stri
 
 function Receipt({ item }: { item: InboxMessage & { sendStatus?: OutgoingPreview["sendStatus"] } }) {
   if (item.direction !== "out" || item.status === "failed" || (!item.externalId && item.sendStatus !== "sent")) return null;
-  const Icon = item.recipientRead ? CheckCheck : Check;
-  const label = item.recipientRead ? "Lida pelo contato" : "Enviada. Leitura não confirmada.";
-  return <span title={label}><Icon size={item.recipientRead ? 16 : 14} aria-label={label} /></span>;
+  const delivered = item.recipientRead || item.recipientDelivered;
+  const Icon = delivered ? CheckCheck : Check;
+  const label = item.recipientRead ? "Lida pelo contato" : delivered ? "Entregue ao aparelho" : "Enviada";
+  return <span title={label}><Icon size={delivered ? 16 : 14} style={{ color: item.recipientRead ? "#53bdeb" : "var(--subtle)" }} aria-label={label} /></span>;
 }
 
 function ChatMedia({

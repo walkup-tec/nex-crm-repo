@@ -37,6 +37,7 @@ export type ChatbotSnapshot = {
     conversationId: string;
     text: string;
     direction: "in" | "out";
+    recipientDelivered?: boolean;
     recipientRead?: boolean;
     status: "pending" | "sent" | "failed";
     createdAt: string;

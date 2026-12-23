@@ -93,11 +93,14 @@ export async function session(instance: string) {
 
 // Sessões criadas antes de message.any continuam com o webhook antigo após o deploy.
 // Atualize apenas a assinatura da NEX, mantendo toda a configuração da sessão.
-export function readReceiptId(payload: Row) {
-  if (payload["fromMe"] !== true) return "";
-  const name = str(payload["ackName"]);
-  const read = name ? name === "READ" || name === "PLAYED" : payload["ack"] === 3 || payload["ack"] === 4;
-  return read ? str(payload["id"]) : "";
+export function messageReceipt(payload: Row) {
+  const id = str(payload["id"]);
+  if (!id || payload["fromMe"] !== true) return null;
+  const name = str(payload["ackName"]).toUpperCase();
+  const ack = name || Number(payload["ack"]);
+  const read = ack === "READ" || ack === "PLAYED" || ack === 3 || ack === 4;
+  if (!read && ack !== "DEVICE" && ack !== 2) return null;
+  return { id, read };
 }
 
 const checkedHooks = new Set<string>();

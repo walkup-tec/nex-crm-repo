@@ -512,6 +512,7 @@ function mapInboxMessage(row: Record<string, unknown>, savedMedia: Set<string>) 
     replyToExternalId: cell(row, "reply_to_external_id"),
     replyPreview: cell(row, "reply_preview"),
     reactions: messageReactionsFromStorage(row["reactions"]),
+    recipientDelivered: row["recipient_delivered"] === true,
     recipientRead: row["recipient_read"] === true,
     externalId: cell(row, "external_id"),
   };
@@ -2028,18 +2029,24 @@ export async function ingestWahaWebhook(request: Request) {
       .maybeSingle();
     if (update.error || !update.data) return new Response("retry", { status: 503 });
   } else if (event === "message.ack") {
-    const id = waha.readReceiptId(payload);
-    if (!id) return new Response("ok");
+    const receipt = waha.messageReceipt(payload);
+    if (!receipt) return new Response("ok");
     const org = cell(found.data, "organization_id");
-    const message = await table("chatbot_messages")
-      .select("id, chatbot_conversations!inner(connection_id)")
-      .eq("organization_id", org).eq("direction", "out").eq("external_id", id)
-      .eq("chatbot_conversations.connection_id", cell(found.data, "id")).maybeSingle();
-    if (message.error) return new Response("retry", { status: 503 });
-    if (message.data) {
-      const result = await table("chatbot_messages").update({ recipient_read: true })
-        .eq("id", cell(message.data, "id")).eq("organization_id", org).eq("external_id", id).select("id").maybeSingle();
+    // A confirmação pode chegar enquanto a resposta do envio ainda está em trânsito.
+    for (const delay of [0, 250, 750]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      const message = await table("chatbot_messages")
+        .select("id, chatbot_conversations!inner(connection_id)")
+        .eq("organization_id", org).eq("direction", "out").eq("external_id", receipt.id)
+        .eq("chatbot_conversations.connection_id", cell(found.data, "id")).maybeSingle();
+      if (message.error) return new Response("retry", { status: 503 });
+      if (!message.data) continue;
+      // Um DEVICE atrasado nunca deve apagar uma leitura já confirmada.
+      const patch = receipt.read ? { recipient_read: true } : { recipient_delivered: true };
+      const result = await table("chatbot_messages").update(patch)
+        .eq("id", cell(message.data, "id")).eq("organization_id", org).eq("external_id", receipt.id).select("id").maybeSingle();
       if (result.error) return new Response("retry", { status: 503 });
+      break;
     }
   } else {
     const item = waha.inbound(payload, event);

@@ -1283,18 +1283,10 @@ export async function sendChatbotCadastro(userId: string, conversationId: string
 const artesMaxBytes = 16 * 1024 * 1024;
 
 function artesDirectory() {
-  const configured = process.env.NEX_ARTES_DIR?.trim();
-  const candidates = [configured, "E:\\01A-Drax-Servidor\\Nex\\artes_exemplo", join(process.cwd(), "artes_exemplo"), "/app/artes"].filter(
-    (item): item is string => Boolean(item),
-  );
-  for (const dir of candidates) {
-    try {
-      if (statSync(dir).isDirectory()) return dir;
-    } catch {
-      continue;
-    }
-  }
-  fail("A pasta de artes não está disponível no servidor.");
+  // O Dockerfile copia artes_exemplo para /app/artes na imagem Linux.
+  const dir = process.platform === "win32" ? "D:\\01A-Drax-Servidor\\Nex\\artes_exemplo" : "/app/artes";
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) fail("A pasta de artes não está disponível no servidor.");
+  return dir;
 }
 
 function imageBytes(bytes: Buffer, mime: string) {

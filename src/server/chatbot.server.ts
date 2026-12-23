@@ -512,6 +512,7 @@ function mapInboxMessage(row: Record<string, unknown>, savedMedia: Set<string>) 
     replyToExternalId: cell(row, "reply_to_external_id"),
     replyPreview: cell(row, "reply_preview"),
     reactions: messageReactionsFromStorage(row["reactions"]),
+    recipientRead: row["recipient_read"] === true,
     externalId: cell(row, "external_id"),
   };
 }
@@ -2034,6 +2035,20 @@ export async function ingestWahaWebhook(request: Request) {
       .select("id")
       .maybeSingle();
     if (update.error || !update.data) return new Response("retry", { status: 503 });
+  } else if (event === "message.ack") {
+    const id = waha.readReceiptId(payload);
+    if (!id) return new Response("ok");
+    const org = cell(found.data, "organization_id");
+    const message = await table("chatbot_messages")
+      .select("id, chatbot_conversations!inner(connection_id)")
+      .eq("organization_id", org).eq("direction", "out").eq("external_id", id)
+      .eq("chatbot_conversations.connection_id", cell(found.data, "id")).maybeSingle();
+    if (message.error) return new Response("retry", { status: 503 });
+    if (message.data) {
+      const result = await table("chatbot_messages").update({ recipient_read: true })
+        .eq("id", cell(message.data, "id")).eq("organization_id", org).eq("external_id", id).select("id").maybeSingle();
+      if (result.error) return new Response("retry", { status: 503 });
+    }
   } else {
     const item = waha.inbound(payload, event);
     if (!item) return new Response("ok");

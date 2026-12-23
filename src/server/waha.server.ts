@@ -29,7 +29,7 @@ export function sessionConfig(instance: string) {
   return {
     noweb: { store: { enabled: true, fullSync: false } },
     webhooks: [{
-      url: url.href, events: ["message.any", "session.status", "message.reaction", "message.edited"],
+      url: url.href, events: ["message.any", "message.ack", "session.status", "message.reaction", "message.edited"],
       hmac: { key: hookKey(session) },
       retries: { policy: "constant", delaySeconds: 3, attempts: 5 },
     }],
@@ -93,6 +93,13 @@ export async function session(instance: string) {
 
 // Sessões criadas antes de message.any continuam com o webhook antigo após o deploy.
 // Atualize apenas a assinatura da NEX, mantendo toda a configuração da sessão.
+export function readReceiptId(payload: Row) {
+  if (payload["fromMe"] !== true) return "";
+  const name = str(payload["ackName"]);
+  const read = name ? name === "READ" || name === "PLAYED" : payload["ack"] === 3 || payload["ack"] === 4;
+  return read ? str(payload["id"]) : "";
+}
+
 const checkedHooks = new Set<string>();
 
 export async function syncAppMessages(instance: string) {
@@ -109,10 +116,10 @@ export async function syncAppMessages(instance: string) {
   const hook = row(hooks[index]);
   const events = hook["events"];
   if (!Array.isArray(events)) return;
-  if (!events.includes("message.any") && events.includes("message")) {
+  if (!events.includes("*") && (!events.includes("message.ack") || events.includes("message"))) {
     const webhooks = [...hooks];
     webhooks[index] = { ...hook, hmac: expected.hmac,
-      events: events.map(event => event === "message" ? "message.any" : event) };
+      events: [...new Set([...events.map(event => event === "message" ? "message.any" : event), "message.ack"])] };
     await api("sessions/" + name, "PUT", { name, config: { ...config, webhooks } }, 20000);
   }
   checkedHooks.add(name);

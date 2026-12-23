@@ -91,8 +91,12 @@ async function run() {
   const updates = calls.filter(c => c.method === "PUT");
   assert.equal(updates.length, 1);
   assert.equal(updates[0]?.path, "/api/sessions/" + session);
+  for (const ack of [0, 1, 2, -1]) assert.equal(waha.readReceiptId({ id: "m", fromMe: true, ack }), "");
+  for (const ack of [3, 4]) assert.equal(waha.readReceiptId({ id: "m", fromMe: true, ack }), "m");
+  assert.equal(waha.readReceiptId({ id: "m", fromMe: false, ackName: "READ" }), "");
+  assert.equal(waha.readReceiptId({ id: "m", fromMe: true, ackName: "READ" }), "m");
   const updated = updates[0]?.body["config"] as ReturnType<typeof waha.sessionConfig>;
-  assert.deepEqual(updated.webhooks[0]?.events, ["message.any", "session.status"]);
+  assert.deepEqual(updated.webhooks[0]?.events, ["message.any", "session.status", "message.ack"]);
   assert.deepEqual(updated.webhooks[1], { url: "https://other.invalid", events: ["message"] });
   assert.equal(updated.noweb.store.enabled, true);
   assert.equal(updated.webhooks[0]?.hmac.key, secret);

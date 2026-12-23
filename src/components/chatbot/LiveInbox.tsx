@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowDown, ArrowLeft, ArrowRightLeft, CalendarDays, CalendarClock, CircleCheck, Funnel, Hourglass, Inbox, MoreVertical, Headset, Reply, Check, Paperclip,
+  ArrowDown, ArrowLeft, ArrowRightLeft, CalendarDays, CalendarClock, CircleCheck, Funnel, Hourglass, Inbox, MoreVertical, Headset, Reply, Check, CheckCheck, Paperclip,
   Wrench, Palette, FileText, ScrollText, FormInput, FileSignature,
   MessageSquare, Bot, ExternalLink, PanelRight, SlidersHorizontal, Smartphone, MessageSquareQuote, Mic, Pause, Pin, Play, Plus, Search, SendHorizontal, Square, UserRound, X,
 } from "lucide-react";
@@ -202,6 +202,13 @@ function VoiceNote({ file, sentAt, outgoing }: { file: LoadedMedia; sentAt: stri
   );
 }
 
+function Receipt({ item }: { item: InboxMessage & { sendStatus?: OutgoingPreview["sendStatus"] } }) {
+  if (item.direction !== "out" || item.status === "failed" || (!item.externalId && item.sendStatus !== "sent")) return null;
+  const Icon = item.recipientRead ? CheckCheck : Check;
+  const label = item.recipientRead ? "Lida pelo contato" : "Enviada. Leitura não confirmada.";
+  return <span title={label}><Icon size={item.recipientRead ? 16 : 14} aria-label={label} /></span>;
+}
+
 function ChatMedia({
   item,
   onSaved,
@@ -296,7 +303,7 @@ function ChatMedia({
         <div className="media-pending-row" role="status" aria-live="polite">
           <span className="media-pending-spin" aria-hidden />
           <span className="media-pending-label">{label}</span>
-          {item.createdAt ? <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}</time> : null}
+          {item.createdAt ? <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}<Receipt item={item} /></time> : null}
         </div>
       </div>
     );
@@ -363,7 +370,7 @@ function ChatMedia({
           Baixar
         </Button>
       </div>
-      <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}</time>
+      <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}<Receipt item={item} /></time>
       {file.kind === "document" ? null : (
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-4xl">
@@ -2255,7 +2262,7 @@ export function LiveInbox({ expanded = false, conversationId = "" }: { expanded?
                                 </div>
                               ) : null}
                               <span className="message-text">{item.text}</span>
-                              <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}{item.direction === "out" && (item.sendStatus === "sent" || !!item.externalId) && <span title="Envio registrado. Entrega não confirmada."><Check size={14} aria-label="Envio registrado. Entrega não confirmada." /></span>}</time>
+                              <time className="message-when" dateTime={item.createdAt}>{clockText(item.createdAt)}<Receipt item={item} /></time>
                             </div>
                           )}
                           {item.direction === "out" && (item.sendStatus === "uploading" || (expectsMedia(item) && item.sendStatus === "sent")) ? (

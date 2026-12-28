@@ -25,7 +25,18 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
     }
 
     headers.set('apikey', supabaseKey);
-    return fetch(input, { ...init, headers });
+    // URLs assinadas mantêm a origem pública. A service role só trafega pela rede privada.
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const internal = process.env.SUPABASE_INTERNAL_URL;
+    if (
+      url.origin !== "https://supabase.nexmeta.com.br" ||
+      internal !== "http://nexads-gateway:8000"
+    ) {
+      throw new Error("Destino administrativo Supabase inválido");
+    }
+    const target = internal + url.pathname + url.search;
+    const request = input instanceof Request ? new Request(target, input) : target;
+    return fetch(request, { ...init, headers, redirect: "error" });
   };
 }
 

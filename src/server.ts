@@ -75,9 +75,18 @@ async function careerOAuthWellKnownResponse(request: Request, pathname: string):
   return oauth.handleCareerProtectedResourceMetadata(request);
 }
 
+const maintenance =
+  process.env.NODE_ENV === "production" && process.env.NEX_CUTOVER_MODE !== "live";
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
+      if (maintenance && !["/health", "/ready"].includes(new URL(request.url).pathname)) {
+        return new Response("Manutenção programada", {
+          status: 503,
+          headers: { "Retry-After": "300", "Cache-Control": "no-store" },
+        });
+      }
       const pathname = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
       if (request.method === "GET" || request.method === "HEAD") {
         const probe = deployProbeResponse(pathname);
@@ -105,7 +114,12 @@ export default {
 const metaBalanceProbeOnly = process.argv.includes("--meta-balance-probe");
 const transactionsDiagnoseOnly = process.argv.includes("--meta-transactions-diagnose");
 
-if (!metaBalanceProbeOnly && !transactionsDiagnoseOnly) {
+if (
+  !maintenance &&
+  process.env.NEX_AUTOMATIONS_ENABLED === "true" &&
+  !metaBalanceProbeOnly &&
+  !transactionsDiagnoseOnly
+) {
   startMetaConnectionMonitor();
   try {
     startBillingNoticeRunner();

@@ -1,3 +1,4 @@
+import "./nex-config.mjs";
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 

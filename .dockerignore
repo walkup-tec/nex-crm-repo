@@ -7,3 +7,7 @@ dist
 *.log
 .cursor
 agent-tools
+.env
+.env.*
+**/.env
+**/.env.*
